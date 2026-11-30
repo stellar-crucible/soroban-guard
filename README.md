@@ -187,6 +187,10 @@ jobs:
           cat audit.md
 ```
 
+### Complete Crucible Triad CI Pipeline
+
+For full quality gating combining static analysis, property tests, and gas profiling in a single CI job, see the [Crucible Triad CI Workflow Guide](docs/src/triad-tutorial.md#step-6-complete-turnkey-ci-workflow-githubworkflowscrucible-triadyml).
+
 ---
 
 ## Contributing

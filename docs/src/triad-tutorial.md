@@ -88,3 +88,49 @@ soroban-bench export-testkit examples/scenarios/liquidity_pool.toml --output tes
 ```
 
 Running `cargo test` now automatically validates both security invariants (from `soroban-guard`) and budget limits (from `soroban-bench`) inside `soroban-testkit`.
+
+---
+
+## Step 6: Complete Turnkey CI Workflow (`.github/workflows/crucible-triad.yml`)
+
+Integrate all three tools into your project's GitHub Actions CI pipeline for automated pull request quality gating:
+
+```yaml
+name: Crucible Triad Quality Gate
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  audit-test-bench:
+    name: Security, Test & Gas Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      # 1. Static Security Audit with soroban-guard
+      - name: Run Soroban Guard Security Audit
+        run: |
+          cargo install --path crates/soroban-guard-cli
+          soroban-guard check contracts/ --format markdown > audit_summary.md
+          cat audit_summary.md
+
+      # 2. Functional & Property Testing with soroban-testkit
+      - name: Run Testkit Test Suite
+        run: cargo test --workspace
+
+      # 3. Gas Regression Diff Guard with soroban-bench
+      - name: Run Soroban Bench Gas Regression Diff
+        run: |
+          cargo install --path crates/soroban-bench-cli
+          soroban-bench run scenarios/main_scenario.toml --output current_metrics.json
+          soroban-bench diff \
+            --baseline .benchmarks/baseline.json \
+            --current current_metrics.json \
+            --threshold 5.0 \
+            --format markdown > bench_summary.md
+          cat bench_summary.md
+```
+

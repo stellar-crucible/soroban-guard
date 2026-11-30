@@ -158,3 +158,71 @@ fn test_audit_report_diff() {
     let self_diff = vuln_report.diff_against(&vuln_report);
     assert!(self_diff.is_empty());
 }
+
+#[test]
+fn test_rule_unprotected_upgrade_critical_severity() {
+    let contract = r#"
+    use soroban_sdk::{contract, contractimpl, BytesN, Env};
+    #[contract]
+    pub struct Upgradable;
+    #[contractimpl]
+    impl Upgradable {
+        pub fn upgrade(env: Env, new_wasm: BytesN<32>) {
+            env.deployer().update_current_contract_wasm(new_wasm);
+        }
+    }
+    "#;
+
+    let auditor = SorobanAuditor::new(AuditConfig::default());
+    let report = auditor.audit_source("upgradable.rs", contract).unwrap();
+    let upgrade_findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "SG-UPG-001")
+        .collect();
+    assert_eq!(upgrade_findings.len(), 1);
+    assert_eq!(upgrade_findings[0].level, FindingLevel::Critical);
+}
+
+#[test]
+fn test_rule_unbounded_mint_and_supply_hazard() {
+    let contract = r#"
+    use soroban_sdk::{contract, contractimpl, Address, Env};
+    #[contract]
+    pub struct Token;
+    #[contractimpl]
+    impl Token {
+        pub fn mint(env: Env, to: Address, amount: i128) {
+            env.storage().persistent().set(&to, &amount);
+        }
+    }
+    "#;
+
+    let auditor = SorobanAuditor::new(AuditConfig::default());
+    let report = auditor.audit_source("token.rs", contract).unwrap();
+    let mint_findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "SG-MINT-001")
+        .collect();
+    assert_eq!(mint_findings.len(), 1);
+    assert_eq!(mint_findings[0].level, FindingLevel::Critical);
+}
+
+#[test]
+fn test_severity_filtering_threshold() {
+    let auditor_critical_only = SorobanAuditor::new(AuditConfig {
+        min_level: FindingLevel::Critical,
+        enabled_rules: Vec::new(),
+    });
+
+    let report = auditor_critical_only
+        .audit_source("vulnerable.rs", VULNERABLE_CONTRACT)
+        .unwrap();
+
+    // In VULNERABLE_CONTRACT, only Critical level findings should remain
+    assert!(!report.is_empty());
+    for finding in &report.findings {
+        assert_eq!(finding.level, FindingLevel::Critical);
+    }
+}

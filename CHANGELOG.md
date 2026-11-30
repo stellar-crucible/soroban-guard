@@ -5,6 +5,13 @@ All notable changes to `soroban-guard` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-11-24
+
+### Added
+- **Interactive Watch Mode (`--watch`)**: Continuously monitors contract source directories on file save and re-runs AST audits with sub-second feedback (closes #4).
+- **Drips Wave & Community Infrastructure**: Added `.github/FUNDING.yml` pointing to Drips Stellar Wave, `.github/CODEOWNERS`, `.github/dependabot.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, and `.github/ISSUE_TEMPLATE/`.
+- **Crate-Level Documentation**: Comprehensive crate-level `README.md` manifests for `soroban-guard-core` and `soroban-guard-cli` for crates.io publishing.
+
 ## [0.4.0] - 2026-11-24
 
 ### Added

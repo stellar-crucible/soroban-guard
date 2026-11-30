@@ -32,8 +32,12 @@ enum Commands {
         min_level: SeverityArg,
 
         /// Exit with non-zero code if findings are present
-        #[arg(long, default_value_t = true)]
+        #[arg(long, num_args = 0..=1, default_value = "true", default_missing_value = "true")]
         deny_warnings: bool,
+
+        /// Do not exit with non-zero code when findings are discovered
+        #[arg(long)]
+        no_deny_warnings: bool,
 
         /// Baseline path to diff against (only newly introduced findings will trigger failures)
         #[arg(long)]
@@ -117,9 +121,11 @@ fn main() -> Result<()> {
             format,
             min_level,
             deny_warnings,
+            no_deny_warnings,
             diff,
             watch,
         } => {
+            let deny_warnings = deny_warnings && !no_deny_warnings;
             if watch {
                 println!(
                     "{}",
