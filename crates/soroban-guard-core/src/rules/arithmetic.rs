@@ -41,7 +41,7 @@ impl AuditRule for DivisionPrecisionRule {
                                 "// Calculate: (amount * fee_bps) / 10_000\nlet fee = amount.checked_mul(fee_bps).ok_or(Error::Overflow)?.checked_div(10_000).ok_or(Error::DivisionByZero)?;".to_string(),
                             ),
                             testkit_invariant: Some(
-                                "soroban_testkit::proptest::check_rounding_invariants(|amount, fee_bps| ...);".to_string(),
+                                "// Verify fee rounding with soroban-testkit-generators\nlet _ = (soroban_testkit_generators::financial::stroop_amount(), soroban_testkit_generators::financial::basis_points());".to_string(),
                             ),
                         },
                     });

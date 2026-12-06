@@ -147,16 +147,25 @@ impl AuditReport {
 
     /// Render SARIF v2.1.0 JSON compatible with GitHub Code Scanning.
     pub fn render_sarif(&self) -> String {
-        let results: Vec<serde_json::Value> = self
-            .findings
-            .iter()
-            .map(|f| {
+        Self::render_sarif_multi(std::slice::from_ref(self))
+    }
+
+    /// Render a single SARIF v2.1.0 JSON document aggregating multiple file reports.
+    pub fn render_sarif_multi(reports: &[AuditReport]) -> String {
+        let mut results: Vec<serde_json::Value> = Vec::new();
+        for report in reports {
+            for f in &report.findings {
                 let level = match f.level {
                     FindingLevel::Critical | FindingLevel::High => "error",
                     FindingLevel::Warning => "warning",
                     FindingLevel::Info => "note",
                 };
-                serde_json::json!({
+                let uri = if f.file.is_empty() {
+                    &report.file
+                } else {
+                    &f.file
+                };
+                results.push(serde_json::json!({
                     "ruleId": f.rule_id,
                     "level": level,
                     "message": {
@@ -166,18 +175,18 @@ impl AuditReport {
                         {
                             "physicalLocation": {
                                 "artifactLocation": {
-                                    "uri": self.file
+                                    "uri": uri
                                 },
                                 "region": {
-                                    "startLine": f.line,
+                                    "startLine": f.line.max(1),
                                     "startColumn": 1
                                 }
                             }
                         }
                     ]
-                })
-            })
-            .collect();
+                }));
+            }
+        }
 
         let sarif = serde_json::json!({
             "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
@@ -188,7 +197,7 @@ impl AuditReport {
                         "driver": {
                             "name": "soroban-guard",
                             "informationUri": "https://github.com/stellar-crucible/soroban-guard",
-                            "semanticVersion": "0.1.0"
+                            "semanticVersion": env!("CARGO_PKG_VERSION")
                         }
                     },
                     "results": results

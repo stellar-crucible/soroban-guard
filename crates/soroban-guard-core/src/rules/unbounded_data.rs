@@ -47,7 +47,7 @@ impl AuditRule for UnboundedDataGrowthRule {
                             "// Instead of writing in a loop, write to a discrete indexed key:\nenv.storage().persistent().set(&DataKey::UserRecord(user_id), &record);".to_string(),
                         ),
                         testkit_invariant: Some(
-                            "soroban_testkit::budget::assert_entry_size_under(&env, &contract_id, &key, 10_000);".to_string(),
+                            "soroban_testkit_assert::StorageQuotaMatcher::new(&env, &contract_id).assert_within_quota();".to_string(),
                         ),
                     },
                 });

@@ -46,7 +46,7 @@ impl AuditRule for AuthPropagationRule {
                             "// Authorize downstream contract call on behalf of current contract\nenv.authorize_as_current_contract(vec![&env, ...]);\nclient.transfer(&to, &amount);".to_string(),
                         ),
                         testkit_invariant: Some(
-                            "soroban_testkit::mock::assert_sub_invocations_authorized(&env, &contract_id);".to_string(),
+                            "soroban_testkit_assert::AuthSubTreeMatcher::new(&env).assert_authorized();".to_string(),
                         ),
                     },
                 });

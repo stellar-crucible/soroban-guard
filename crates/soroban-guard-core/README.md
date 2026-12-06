@@ -1,7 +1,7 @@
 # soroban-guard-core
 
 [![Docs](https://docs.rs/soroban-guard-core/badge.svg)](https://docs.rs/soroban-guard-core)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](../../LICENSE)
 
 Core static analysis engine, AST visitors, and vulnerability detection rules for [Soroban](https://developers.stellar.org/docs/smart-contracts) smart contracts on the Stellar network.
 
@@ -55,4 +55,4 @@ for report in reports {
 
 ## License
 
-Licensed under either of Apache License, Version 2.0 or MIT license at your option.
+Licensed under the Apache License, Version 2.0. See [LICENSE](../../LICENSE) for details.

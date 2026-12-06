@@ -4,7 +4,7 @@
 [![Security](https://github.com/stellar-crucible/soroban-guard/actions/workflows/security.yml/badge.svg)](https://github.com/stellar-crucible/soroban-guard/actions/workflows/security.yml)
 [![Docs](https://img.shields.io/badge/docs-mdBook-blue.svg)](https://stellar-crucible.github.io/soroban-guard/)
 [![Release](https://img.shields.io/github/v/release/stellar-crucible/soroban-guard?color=brightgreen)](https://github.com/stellar-crucible/soroban-guard/releases/latest)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![MSRV](https://img.shields.io/badge/MSRV-1.85%2B-orange.svg)](https://www.rust-lang.org)
 
 Static AST security auditing and testkit invariant synthesizer for [Soroban](https://developers.stellar.org/docs/smart-contracts) smart contracts on the Stellar network.

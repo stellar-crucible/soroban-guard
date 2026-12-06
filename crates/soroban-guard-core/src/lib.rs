@@ -1,4 +1,29 @@
 //! Static analysis and security rule verification engine for Soroban smart contracts.
+//!
+//! # Quick Example
+//!
+//! ```rust
+//! use soroban_guard_core::{AuditConfig, FindingLevel, SorobanAuditor};
+//!
+//! let source = r#"
+//! use soroban_sdk::{contract, contractimpl, Address, Env};
+//! #[contract]
+//! pub struct Vault;
+//! #[contractimpl]
+//! impl Vault {
+//!     pub fn deposit(env: Env, caller: Address, amount: i128) {
+//!         env.storage().persistent().set(&caller, &amount);
+//!     }
+//! }
+//! "#;
+//!
+//! let auditor = SorobanAuditor::new(AuditConfig {
+//!     min_level: FindingLevel::Warning,
+//!     enabled_rules: Vec::new(),
+//! });
+//! let report = auditor.audit_source("vault.rs", source).unwrap();
+//! assert!(report.findings.iter().any(|f| f.rule_id == "SG-AUTH-001"));
+//! ```
 
 pub mod report;
 pub mod rules;
@@ -75,7 +100,10 @@ impl SorobanAuditor {
             }
 
             let findings = rule.check(&visitor);
-            for finding in findings {
+            for mut finding in findings {
+                if finding.file.is_empty() {
+                    finding.file = filename.to_string();
+                }
                 if finding.level >= self.config.min_level {
                     report.add(finding);
                 }

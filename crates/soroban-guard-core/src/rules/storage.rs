@@ -55,7 +55,7 @@ impl AuditRule for TemporaryStorageHazardRule {
                                 "env.storage().persistent().set(&key, &balance);\nenv.storage().persistent().extend_ttl(&key, 10_000, 50_000);".to_string(),
                             ),
                             testkit_invariant: Some(
-                                "soroban_testkit::budget::assert_storage_tier_persistent(&env, &contract_id, &key);".to_string(),
+                                "soroban_testkit_core::storage::assert_storage_tier(&env, &contract_id, &key, soroban_testkit_core::storage::StorageTier::Persistent);".to_string(),
                             ),
                         },
                     });

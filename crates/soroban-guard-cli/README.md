@@ -1,6 +1,6 @@
 # soroban-guard-cli
 
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](../../LICENSE)
 
 Command-line interface for the **Soroban Guard** static AST security auditing and invariant synthesizer for [Soroban](https://developers.stellar.org/docs/smart-contracts) smart contracts on the Stellar network.
 
@@ -74,4 +74,4 @@ soroban-guard synth-testkit contracts/ --output tests/generated_invariants.rs --
 
 ## License
 
-Licensed under either of Apache License, Version 2.0 or MIT license at your option.
+Licensed under the Apache License, Version 2.0. See [LICENSE](../../LICENSE) for details.

@@ -50,7 +50,7 @@ impl AuditRule for UnboundedMintRule {
                                 "pub fn mint(env: Env, admin: Address, to: Address, amount: i128) {\n    admin.require_auth();\n    let supply = get_total_supply(&env);\n    assert!(supply.checked_add(amount).unwrap() <= MAX_SUPPLY, \"Cap exceeded\");\n    // ... mint logic\n}".to_string(),
                             ),
                             testkit_invariant: Some(
-                                "soroban_testkit::proptest::assert_total_supply_cap(&env, &token_id, MAX_SUPPLY);".to_string(),
+                                "let tracker = soroban_testkit_assert::TokenConservationTracker::new(&env, &token_id);\nassert!(tracker.verify().is_ok());".to_string(),
                             ),
                         },
                     });

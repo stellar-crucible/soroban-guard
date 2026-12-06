@@ -52,7 +52,7 @@ impl AuditRule for StateMutationAfterCallRule {
                                 "// 1. Check conditions\n// 2. Effect: update local contract storage\nenv.storage().persistent().set(&key, &new_val);\n// 3. Interaction: invoke external contract\nclient.transfer(&to, &amount);".to_string(),
                             ),
                             testkit_invariant: Some(
-                                "soroban_testkit::mock::assert_no_state_mutation_during_callback(&env);".to_string(),
+                                "let mut auditor = soroban_testkit_core::reentrancy::ReentrancyGuardAuditor::new();\nassert!(auditor.report().violations.is_empty());".to_string(),
                             ),
                         },
                     });

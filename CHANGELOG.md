@@ -5,6 +5,20 @@ All notable changes to `soroban-guard` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-06
+
+### Added
+- **Real File-Polling Watch Mode (`--watch`)**: Continuously monitors `.rs` modification timestamps with configurable `--watch-interval-ms` and `--watch-cycles`, re-running incremental AST audits automatically on save.
+- **Multi-File SARIF v2.1.0 Aggregator**: Added `AuditReport::render_sarif_multi` and wired `--format sarif` to output spec-compliant SARIF v2.1.0 JSON across multi-file workspaces.
+- **CLI Integration Test Suite & Rust Doc-Tests**: Added in-process CLI test coverage across all subcommands (`check`, `rules`, `synth-testkit`, `--diff`, `--watch`) and compiling library doc-tests.
+- **Full Apache-2.0 License**: Added complete Apache License 2.0 text matching the Stellar Crucible ecosystem.
+
+### Fixed
+- Aligned all rule `testkit_invariant` snippets and `synth-testkit --proptest` imports with real `soroban-testkit-core`, `soroban-testkit-assert`, and `soroban-testkit-generators` APIs.
+- Fixed diff-audit mode (`--diff`) when comparing against a clean 0-finding baseline.
+- Populated `Finding::file` during `audit_source` and synchronized SARIF `semanticVersion` with `CARGO_PKG_VERSION`.
+- Removed duplicate root-level example contract files (retaining `examples/contracts/`).
+
 ## [0.5.0] - 2026-11-24
 
 ### Added

@@ -40,7 +40,7 @@ impl AuditRule for UnprotectedUpgradeRule {
                             "pub fn upgrade(env: Env, admin: Address, new_wasm_hash: BytesN<32>) {\n    admin.require_auth();\n    assert_admin(&env, &admin);\n    env.deployer().update_current_contract_wasm(new_wasm_hash);\n}".to_string(),
                         ),
                         testkit_invariant: Some(
-                            "soroban_testkit::upgrade::assert_upgrade_auth_required(&env, &contract_id);".to_string(),
+                            "soroban_testkit_assert::AuthMatcher::new(&env).expect_address(&admin).assert_verified();".to_string(),
                         ),
                     },
                 });

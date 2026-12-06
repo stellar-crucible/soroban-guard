@@ -56,7 +56,7 @@ impl AuditRule for MissingTtlExtensionRule {
                             "env.storage().persistent().set(&key, &val);\nenv.storage().persistent().extend_ttl(&key, 10_000, 50_000);".to_string(),
                         ),
                         testkit_invariant: Some(
-                            "#[test]\nfn test_ttl_retention() {\n    let env = Env::default();\n    // Verify TTL threshold in soroban-testkit\n    soroban_testkit::fixtures::advance_ledgers(&env, 10_000);\n    assert!(client.try_get_data().is_ok());\n}".to_string(),
+                            "#[test]\nfn test_ttl_retention() {\n    let env = Env::default();\n    // Inspect entry TTL via soroban-testkit-core\n    let inspector = soroban_testkit_core::ttl::TtlInspector::new(&env, &contract_id);\n    assert!(inspector.is_live(&key));\n}".to_string(),
                         ),
                     },
                 });

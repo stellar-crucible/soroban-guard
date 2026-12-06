@@ -1,8 +1,10 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 use colored::Colorize;
-use soroban_guard_core::{AuditConfig, FindingLevel, RuleRegistry, SorobanAuditor};
-use std::path::PathBuf;
+use soroban_guard_core::{AuditConfig, AuditReport, FindingLevel, RuleRegistry, SorobanAuditor};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 #[derive(Parser)]
 #[command(
@@ -32,7 +34,12 @@ enum Commands {
         min_level: SeverityArg,
 
         /// Exit with non-zero code if findings are present
-        #[arg(long, num_args = 0..=1, default_value = "true", default_missing_value = "true")]
+        #[arg(
+            long,
+            num_args = 0..=1,
+            default_value = "true",
+            default_missing_value = "true"
+        )]
         deny_warnings: bool,
 
         /// Do not exit with non-zero code when findings are discovered
@@ -46,6 +53,14 @@ enum Commands {
         /// Interactive watch mode with incremental AST auditing on file save
         #[arg(short, long)]
         watch: bool,
+
+        /// Polling interval in milliseconds when --watch is enabled
+        #[arg(long, default_value_t = 500)]
+        watch_interval_ms: u64,
+
+        /// Maximum number of watch polling cycles before exiting (useful for CI/testing)
+        #[arg(long)]
+        watch_cycles: Option<usize>,
     },
 
     /// List all registered security rules
@@ -100,7 +115,206 @@ impl From<SeverityArg> for FindingLevel {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    run_cli(cli)
+}
 
+fn collect_rs_mtimes(path: &Path) -> BTreeMap<PathBuf, SystemTime> {
+    let mut mtimes = BTreeMap::new();
+    if path.is_file() {
+        if let Ok(meta) = std::fs::metadata(path) {
+            if let Ok(modified) = meta.modified() {
+                mtimes.insert(path.to_path_buf(), modified);
+            }
+        }
+        return mtimes;
+    }
+
+    fn walk_dir(dir: &Path, out: &mut BTreeMap<PathBuf, SystemTime>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let entry_path = entry.path();
+            if entry_path.is_dir() {
+                if entry_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n == "target" || n == ".git")
+                {
+                    continue;
+                }
+                walk_dir(&entry_path, out);
+            } else if entry_path.extension().is_some_and(|ext| ext == "rs") {
+                if let Ok(meta) = entry.metadata() {
+                    if let Ok(modified) = meta.modified() {
+                        out.insert(entry_path, modified);
+                    }
+                }
+            }
+        }
+    }
+
+    walk_dir(path, &mut mtimes);
+    mtimes
+}
+
+fn run_check_once(
+    auditor: &SorobanAuditor,
+    path: &Path,
+    format: OutputFormat,
+    deny_warnings: bool,
+    diff: Option<&Path>,
+) -> Result<()> {
+    let reports = auditor.audit_path(path)?;
+
+    let baseline_findings: Vec<soroban_guard_core::Finding> = if let Some(base_path) = diff {
+        let base_reports = auditor.audit_path(base_path)?;
+        base_reports.into_iter().flat_map(|r| r.findings).collect()
+    } else {
+        Vec::new()
+    };
+
+    let is_diff_mode = diff.is_some();
+    let mut new_findings_count = 0;
+    let total_findings: usize = reports.iter().map(|r| r.len()).sum();
+
+    for report in &reports {
+        for f in &report.findings {
+            let is_pre_existing = baseline_findings
+                .iter()
+                .any(|bf| bf.rule_id == f.rule_id && bf.target == f.target);
+            if !is_pre_existing {
+                new_findings_count += 1;
+            }
+        }
+    }
+
+    match format {
+        OutputFormat::Markdown => {
+            for report in &reports {
+                if !report.is_empty() {
+                    println!("{}", report.render_markdown());
+                }
+            }
+        }
+        OutputFormat::Sarif => {
+            println!("{}", AuditReport::render_sarif_multi(&reports));
+        }
+        OutputFormat::Html => {
+            for report in &reports {
+                println!("{}", report.render_html());
+            }
+        }
+        OutputFormat::Text => {
+            println!("{}", format!("Audited {} file(s)...", reports.len()).bold());
+            if is_diff_mode {
+                println!(
+                    "{}",
+                    format!(
+                        "Running in Diff-Audit Mode against baseline: {} findings found in base.",
+                        baseline_findings.len()
+                    )
+                    .cyan()
+                    .bold()
+                );
+            }
+            println!();
+
+            for report in &reports {
+                if report.is_empty() {
+                    continue;
+                }
+                println!("File: {}", report.file.bold().underline());
+                for f in &report.findings {
+                    let is_pre_existing = baseline_findings
+                        .iter()
+                        .any(|bf| bf.rule_id == f.rule_id && bf.target == f.target);
+
+                    let diff_tag = if is_diff_mode {
+                        if is_pre_existing {
+                            "[BASELINE] ".dimmed()
+                        } else {
+                            "[NEW] ".red().bold()
+                        }
+                    } else {
+                        "".normal()
+                    };
+
+                    let badge = match f.level {
+                        FindingLevel::Critical => "CRITICAL".red().bold(),
+                        FindingLevel::High => "HIGH".red(),
+                        FindingLevel::Warning => "WARN".yellow(),
+                        FindingLevel::Info => "INFO".blue(),
+                    };
+                    println!(
+                        "  {}[{}] {} (line {} in `{}`)",
+                        diff_tag,
+                        badge,
+                        f.title.bold(),
+                        f.line,
+                        f.target
+                    );
+                    println!("     Rule: {}", f.rule_id.cyan());
+                    println!("     Fix:  {}", f.remediation.advice);
+                }
+                println!();
+            }
+
+            if is_diff_mode {
+                println!(
+                    "{}",
+                    format!(
+                        "Diff Summary: {} total findings ({} new, {} pre-existing)",
+                        total_findings,
+                        new_findings_count,
+                        total_findings.saturating_sub(new_findings_count)
+                    )
+                    .bold()
+                );
+                if new_findings_count == 0 {
+                    println!(
+                        "{}",
+                        "✔ No new security vulnerabilities introduced relative to baseline."
+                            .green()
+                            .bold()
+                    );
+                }
+            } else if total_findings == 0 {
+                println!(
+                    "{}",
+                    "✔ All audited contracts passed security checks without findings!"
+                        .green()
+                        .bold()
+                );
+            } else {
+                println!(
+                    "{}",
+                    format!("⚠ Total security findings: {}", total_findings)
+                        .red()
+                        .bold()
+                );
+            }
+        }
+    }
+
+    if deny_warnings {
+        if is_diff_mode && new_findings_count > 0 {
+            anyhow::bail!(
+                "Diff audit failed: {} newly introduced security finding(s) detected.",
+                new_findings_count
+            );
+        } else if !is_diff_mode && total_findings > 0 {
+            anyhow::bail!(
+                "Security audit failed: {} findings discovered.",
+                total_findings
+            );
+        }
+    }
+
+    Ok(())
+}
+
+fn run_cli(cli: Cli) -> Result<()> {
     match cli.command {
         Commands::Rules => {
             println!("{}", "Registered Soroban-Guard Rules:".bold().green());
@@ -124,152 +338,61 @@ fn main() -> Result<()> {
             no_deny_warnings,
             diff,
             watch,
+            watch_interval_ms,
+            watch_cycles,
         } => {
             let deny_warnings = deny_warnings && !no_deny_warnings;
-            if watch {
-                println!(
-                    "{}",
-                    format!(
-                        "👀 Watching `{}` for contract modifications (interactive mode)...",
-                        path.display()
-                    )
-                    .cyan()
-                    .bold()
-                );
-                println!("Press Ctrl+C to exit watch mode.\n");
-            }
             let config = AuditConfig {
                 min_level: min_level.into(),
                 enabled_rules: Vec::new(),
             };
             let auditor = SorobanAuditor::new(config);
-            let reports = auditor.audit_path(&path)?;
 
-            let baseline_findings: Vec<soroban_guard_core::Finding> = if let Some(base_path) = diff
-            {
-                let base_reports = auditor.audit_path(&base_path)?;
-                base_reports.into_iter().flat_map(|r| r.findings).collect()
-            } else {
-                Vec::new()
-            };
+            if !watch {
+                return run_check_once(&auditor, &path, format, deny_warnings, diff.as_deref());
+            }
 
-            let is_diff_mode = !baseline_findings.is_empty();
-            let mut new_findings_count = 0;
-            let total_findings: usize = reports.iter().map(|r| r.len()).sum();
+            println!(
+                "{}",
+                format!(
+                    "👀 Watching `{}` for contract modifications (poll interval: {}ms)...",
+                    path.display(),
+                    watch_interval_ms
+                )
+                .cyan()
+                .bold()
+            );
+            println!("Press Ctrl+C to exit watch mode.\n");
 
-            match format {
-                OutputFormat::Markdown => {
-                    for report in &reports {
-                        if !report.is_empty() {
-                            println!("{}", report.render_markdown());
-                        }
+            let mut snapshot = collect_rs_mtimes(&path);
+            if let Err(err) = run_check_once(&auditor, &path, format, false, diff.as_deref()) {
+                eprintln!("{}", format!("Audit error: {}", err).red());
+            }
+
+            let poll = Duration::from_millis(watch_interval_ms.max(50));
+            let mut completed_cycles = 0usize;
+            loop {
+                if let Some(max_cycles) = watch_cycles {
+                    if completed_cycles >= max_cycles {
+                        break;
                     }
                 }
-                OutputFormat::Sarif => {
-                    println!("{}", serde_json::to_string_pretty(&reports)?);
-                }
-                OutputFormat::Html => {
-                    for report in &reports {
-                        println!("{}", report.render_html());
-                    }
-                }
-                OutputFormat::Text => {
-                    println!("{}", format!("Audited {} file(s)...", reports.len()).bold());
-                    if is_diff_mode {
-                        println!(
-                            "{}",
-                            format!("Running in Diff-Audit Mode against baseline: {} findings found in base.", baseline_findings.len()).cyan().bold()
-                        );
-                    }
-                    println!();
+                std::thread::sleep(poll);
+                completed_cycles += 1;
 
-                    for report in &reports {
-                        if report.is_empty() {
-                            continue;
-                        }
-                        println!("File: {}", report.file.bold().underline());
-                        for f in &report.findings {
-                            let is_pre_existing = baseline_findings
-                                .iter()
-                                .any(|bf| bf.rule_id == f.rule_id && bf.target == f.target);
-                            if !is_pre_existing {
-                                new_findings_count += 1;
-                            }
-
-                            let diff_tag = if is_diff_mode {
-                                if is_pre_existing {
-                                    "[BASELINE] ".dimmed()
-                                } else {
-                                    "[NEW] ".red().bold()
-                                }
-                            } else {
-                                "".normal()
-                            };
-
-                            let badge = match f.level {
-                                FindingLevel::Critical => "CRITICAL".red().bold(),
-                                FindingLevel::High => "HIGH".red(),
-                                FindingLevel::Warning => "WARN".yellow(),
-                                FindingLevel::Info => "INFO".blue(),
-                            };
-                            println!(
-                                "  {}{}[{}] {} (line {} in `{}`)",
-                                diff_tag,
-                                if is_pre_existing {
-                                    "".dimmed()
-                                } else {
-                                    "".normal()
-                                },
-                                badge,
-                                f.title.bold(),
-                                f.line,
-                                f.target
-                            );
-                            println!("     Rule: {}", f.rule_id.cyan());
-                            println!("     Fix:  {}", f.remediation.advice);
-                        }
-                        println!();
-                    }
-
-                    if is_diff_mode {
-                        println!(
-                            "{}",
-                            format!(
-                                "Diff Summary: {} total findings ({} new, {} pre-existing)",
-                                total_findings,
-                                new_findings_count,
-                                total_findings.saturating_sub(new_findings_count)
-                            )
+                let current = collect_rs_mtimes(&path);
+                if current != snapshot {
+                    snapshot = current;
+                    println!(
+                        "\n{}",
+                        "🔄 File change detected — re-running incremental AST audit..."
+                            .cyan()
                             .bold()
-                        );
-                        if new_findings_count > 0 && deny_warnings {
-                            anyhow::bail!(
-                                "Diff audit failed: {} newly introduced security finding(s) detected.",
-                                new_findings_count
-                            );
-                        } else {
-                            println!("{}", "✔ No new security vulnerabilities introduced relative to baseline.".green().bold());
-                        }
-                    } else if total_findings == 0 {
-                        println!(
-                            "{}",
-                            "✔ All audited contracts passed security checks without findings!"
-                                .green()
-                                .bold()
-                        );
-                    } else {
-                        println!(
-                            "{}",
-                            format!("⚠ Total security findings: {}", total_findings)
-                                .red()
-                                .bold()
-                        );
-                        if deny_warnings {
-                            anyhow::bail!(
-                                "Security audit failed: {} findings discovered.",
-                                total_findings
-                            );
-                        }
+                    );
+                    if let Err(err) =
+                        run_check_once(&auditor, &path, format, false, diff.as_deref())
+                    {
+                        eprintln!("{}", format!("Audit error: {}", err).red());
                     }
                 }
             }
@@ -290,9 +413,9 @@ fn main() -> Result<()> {
 
             if proptest {
                 tests.push_str("use proptest::prelude::*;\n");
-                tests.push_str("use soroban_sdk::{Address, Env};\n");
+                tests.push_str("use soroban_sdk::Env;\n");
                 tests.push_str(
-                    "use soroban_testkit_generators::{arb_address, arb_i128, arb_symbol};\n\n",
+                    "use soroban_testkit_generators::{sc_address, soroban_symbol, stroop_amount};\n\n",
                 );
                 tests.push_str(&format!(
                     "proptest! {{\n    #![proptest_config(ProptestConfig::with_cases({}))]\n\n",
@@ -308,9 +431,14 @@ fn main() -> Result<()> {
                         if proptest {
                             let sanitized_target = finding.target.replace("::", "_");
                             let sanitized_rule = finding.rule_id.replace('-', "_").to_lowercase();
+                            let invariant_comment = invariant.replace('\n', "\n        // ");
                             tests.push_str(&format!(
-                                "    #[test]\n    fn prop_invariant_{}_{}(\n        attacker in arb_address(),\n        amount in arb_i128(1..=1_000_000),\n    ) {{\n        let env = Env::default();\n        // Invariant for [{}]: {}\n        // {}\n    }}\n\n",
-                                sanitized_rule, sanitized_target, finding.rule_id, finding.title, invariant
+                                "    #[test]\n    fn prop_invariant_{}_{}(\n        attacker in sc_address(),\n        amount in stroop_amount(),\n        label in soroban_symbol(),\n    ) {{\n        let _env = Env::default();\n        let _ = (attacker, amount, label);\n        // Invariant for [{}]: {}\n        // {}\n    }}\n\n",
+                                sanitized_rule,
+                                sanitized_target,
+                                finding.rule_id,
+                                finding.title,
+                                invariant_comment
                             ));
                         } else {
                             tests.push_str(&format!(
@@ -335,7 +463,9 @@ fn main() -> Result<()> {
                 );
             } else {
                 if let Some(parent) = output.parent() {
-                    std::fs::create_dir_all(parent)?;
+                    if !parent.as_os_str().is_empty() {
+                        std::fs::create_dir_all(parent)?;
+                    }
                 }
                 std::fs::write(&output, &tests)?;
                 println!(
@@ -353,4 +483,125 @@ fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn workspace_root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf()
+    }
+
+    #[test]
+    fn test_cli_rules_subcommand() {
+        let cli = Cli::try_parse_from(["soroban-guard", "rules"]).unwrap();
+        run_cli(cli).expect("rules subcommand should succeed");
+    }
+
+    #[test]
+    fn test_cli_check_secure_contract_passes() {
+        let secure = workspace_root().join("examples/contracts/secure_vault.rs");
+        let cli =
+            Cli::try_parse_from(["soroban-guard", "check", secure.to_str().unwrap()]).unwrap();
+        run_cli(cli).expect("secure contract should pass check");
+    }
+
+    #[test]
+    fn test_cli_check_vulnerable_fails_by_default_and_passes_with_no_deny() {
+        let vuln = workspace_root().join("examples/contracts/vulnerable_vault.rs");
+        let cli_fail =
+            Cli::try_parse_from(["soroban-guard", "check", vuln.to_str().unwrap()]).unwrap();
+        assert!(run_cli(cli_fail).is_err());
+
+        let cli_ok = Cli::try_parse_from([
+            "soroban-guard",
+            "check",
+            vuln.to_str().unwrap(),
+            "--no-deny-warnings",
+            "--format",
+            "sarif",
+        ])
+        .unwrap();
+        run_cli(cli_ok).expect("non-blocking SARIF audit should succeed");
+    }
+
+    #[test]
+    fn test_cli_diff_against_same_file_passes() {
+        let vuln = workspace_root().join("examples/contracts/vulnerable_vault.rs");
+        let cli = Cli::try_parse_from([
+            "soroban-guard",
+            "check",
+            vuln.to_str().unwrap(),
+            "--diff",
+            vuln.to_str().unwrap(),
+        ])
+        .unwrap();
+        run_cli(cli).expect("diff against identical baseline should introduce 0 new findings");
+    }
+
+    #[test]
+    fn test_cli_diff_against_clean_baseline_fails() {
+        let vuln = workspace_root().join("examples/contracts/vulnerable_vault.rs");
+        let secure = workspace_root().join("examples/contracts/secure_vault.rs");
+        let cli = Cli::try_parse_from([
+            "soroban-guard",
+            "check",
+            vuln.to_str().unwrap(),
+            "--diff",
+            secure.to_str().unwrap(),
+        ])
+        .unwrap();
+        assert!(
+            run_cli(cli).is_err(),
+            "diff against clean baseline must fail when new findings are introduced"
+        );
+    }
+
+    #[test]
+    fn test_cli_watch_mode_bounded_cycles() {
+        let secure = workspace_root().join("examples/contracts/secure_vault.rs");
+        let cli = Cli::try_parse_from([
+            "soroban-guard",
+            "check",
+            secure.to_str().unwrap(),
+            "--watch",
+            "--watch-interval-ms",
+            "50",
+            "--watch-cycles",
+            "1",
+        ])
+        .unwrap();
+        run_cli(cli).expect("watch mode should complete bounded poll cycle cleanly");
+    }
+
+    #[test]
+    fn test_cli_synth_testkit_proptest_output() {
+        let vuln = workspace_root().join("examples/contracts/vulnerable_vault.rs");
+        let out = std::env::temp_dir().join("soroban_guard_cli_test_invariants.rs");
+        let cli = Cli::try_parse_from([
+            "soroban-guard",
+            "synth-testkit",
+            vuln.to_str().unwrap(),
+            "--output",
+            out.to_str().unwrap(),
+            "--proptest",
+            "--cases",
+            "64",
+        ])
+        .unwrap();
+        run_cli(cli).expect("synth-testkit should succeed");
+
+        let generated = std::fs::read_to_string(&out).unwrap();
+        assert!(generated.contains(
+            "use soroban_testkit_generators::{sc_address, soroban_symbol, stroop_amount};"
+        ));
+        assert!(generated.contains("ProptestConfig::with_cases(64)"));
+        let _ = std::fs::remove_file(out);
+    }
 }
