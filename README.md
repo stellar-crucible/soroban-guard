@@ -7,6 +7,8 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![MSRV](https://img.shields.io/badge/MSRV-1.85%2B-orange.svg)](https://www.rust-lang.org)
 
+**📖 Documentation: [stellar-crucible.github.io/soroban-guard](https://stellar-crucible.github.io/soroban-guard/)** · **Telegram: [t.me/+_tukd5_0gtM1MzA0](https://t.me/+_tukd5_0gtM1MzA0)**
+
 Static AST security auditing and testkit invariant synthesizer for [Soroban](https://developers.stellar.org/docs/smart-contracts) smart contracts on the Stellar network.
 
 Part of the **Stellar Crucible** smart contract engineering triad:
