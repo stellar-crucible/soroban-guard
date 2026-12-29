@@ -80,6 +80,17 @@ enum Commands {
     /// List all registered security rules
     Rules,
 
+    /// Scaffold a documented starter `soroban-guard.toml` configuration file
+    Init {
+        /// Output destination path for the generated config file
+        #[arg(short, long, default_value = "soroban-guard.toml")]
+        output: PathBuf,
+
+        /// Overwrite an existing configuration file
+        #[arg(long)]
+        force: bool,
+    },
+
     /// Synthesize soroban-testkit invariant tests for detected security issues
     SynthTestkit {
         /// Target path to scan and generate test scaffolding for
@@ -450,6 +461,44 @@ fn run_cli(cli: Cli) -> Result<()> {
                 );
                 println!("  {}\n", rule.description());
             }
+        }
+        Commands::Init { output, force } => {
+            if output.exists() && !force {
+                anyhow::bail!(
+                    "Configuration file `{}` already exists. Pass `--force` to overwrite it.",
+                    output.display()
+                );
+            }
+            let template = "\
+# Soroban Guard project configuration
+# Docs: https://stellar-crucible.github.io/soroban-guard/configuration.html
+
+[audit]
+# Minimum finding severity to report: info | warn | high | critical
+min_level = \"warning\"
+
+# Leave empty to run all registered rules, or specify an explicit allow-list
+enabled_rules = []
+
+# Skip specific rules project-wide (prefer inline `// soroban-guard: ignore[RULE-ID]` when localized)
+disabled_rules = []
+
+# Directory/path segments excluded during recursive scans
+exclude_paths = [\"target\", \"tests\"]
+
+# Exit with non-zero status when findings are detected
+deny_warnings = true
+";
+            if let Some(parent) = output.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)?;
+                }
+            }
+            std::fs::write(&output, template)?;
+            println!(
+                "{}",
+                format!("✔ Created `{}`", output.display()).green().bold()
+            );
         }
         Commands::Check {
             path,
@@ -863,6 +912,44 @@ mod tests {
         .unwrap();
         let err = run_cli(cli).unwrap_err().to_string();
         assert!(err.contains("Unknown rule ID `SG-BOGUS-999`"));
+    }
+
+    #[test]
+    fn test_cli_init_scaffolds_valid_config_and_refuses_overwrite() {
+        let out = std::env::temp_dir().join("soroban_guard_init_test.toml");
+        let _ = std::fs::remove_file(&out);
+
+        let cli = Cli::try_parse_from(["soroban-guard", "init", "--output", out.to_str().unwrap()])
+            .unwrap();
+        run_cli(cli).expect("init should create soroban-guard.toml");
+        let cfg = ProjectConfig::from_file(&out).expect("generated config must parse cleanly");
+        assert_eq!(cfg.min_level, FindingLevel::Warning);
+
+        let cli_dup =
+            Cli::try_parse_from(["soroban-guard", "init", "--output", out.to_str().unwrap()])
+                .unwrap();
+        assert!(
+            run_cli(cli_dup).is_err(),
+            "init must refuse to overwrite without --force"
+        );
+
+        let cli_force = Cli::try_parse_from([
+            "soroban-guard",
+            "init",
+            "--output",
+            out.to_str().unwrap(),
+            "--force",
+        ])
+        .unwrap();
+        run_cli(cli_force).expect("init --force should overwrite cleanly");
+        let _ = std::fs::remove_file(out);
+    }
+
+    #[test]
+    fn test_cli_check_multi_file_escrow_passes() {
+        let multi = workspace_root().join("examples/multi_file_escrow");
+        let cli = Cli::try_parse_from(["soroban-guard", "check", multi.to_str().unwrap()]).unwrap();
+        run_cli(cli).expect("multi-file escrow with cross-module helpers should pass");
     }
 
     #[test]
