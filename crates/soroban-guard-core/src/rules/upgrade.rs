@@ -15,14 +15,19 @@ impl AuditRule for UnprotectedUpgradeRule {
     }
 
     fn description(&self) -> &str {
-        "Detects calls to `update_current_contract_wasm` without rigorous administrator authorization or governance verification."
+        "Detects calls to `update_current_contract_wasm` (directly or via local helpers) without administrator authorization or governance verification."
     }
 
     fn check(&self, visitor: &ContractVisitor) -> Vec<Finding> {
         let mut findings = Vec::new();
 
         for func in &visitor.functions {
-            if func.has_upgrade_call && func.auth_checks.is_empty() {
+            if !func.has_contractimpl || !func.is_public {
+                continue;
+            }
+
+            let summary = visitor.effective_summary(func);
+            if summary.has_upgrade_call && summary.auth_checks.is_empty() {
                 findings.push(Finding {
                     rule_id: self.id().to_string(),
                     title: format!("Unprotected contract upgrade in `{}`", func.name),

@@ -2,12 +2,16 @@ use crate::report::Finding;
 use crate::visitor::ContractVisitor;
 use std::fmt;
 
+pub mod arith_order;
 pub mod arithmetic;
 pub mod auth;
 pub mod auth_prop;
+pub mod init;
 pub mod mint;
+pub mod panic;
 pub mod reentrancy;
 pub mod storage;
+pub mod taint;
 pub mod ttl;
 pub mod unbounded_data;
 pub mod upgrade;
@@ -80,11 +84,15 @@ impl RuleRegistry {
         registry.register(storage::TemporaryStorageHazardRule);
         registry.register(reentrancy::StateMutationAfterCallRule);
         registry.register(arithmetic::DivisionPrecisionRule);
+        registry.register(arith_order::DivBeforeMulRule);
         registry.register(upgrade::UnprotectedUpgradeRule);
         registry.register(ttl::MissingTtlExtensionRule);
         registry.register(mint::UnboundedMintRule);
         registry.register(auth_prop::AuthPropagationRule);
         registry.register(unbounded_data::UnboundedDataGrowthRule);
+        registry.register(init::ReinitializationRule);
+        registry.register(panic::UncheckedPanicRule);
+        registry.register(taint::AddressTaintRule);
         registry
     }
 }

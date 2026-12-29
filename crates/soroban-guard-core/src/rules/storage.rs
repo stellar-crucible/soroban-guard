@@ -22,7 +22,12 @@ impl AuditRule for TemporaryStorageHazardRule {
         let mut findings = Vec::new();
 
         for func in &visitor.functions {
-            let temp_writes: Vec<_> = func
+            if !func.has_contractimpl || !func.is_public {
+                continue;
+            }
+
+            let summary = visitor.effective_summary(func);
+            let temp_writes: Vec<_> = summary
                 .storage_writes
                 .iter()
                 .filter(|s| s.tier == StorageTier::Temporary)

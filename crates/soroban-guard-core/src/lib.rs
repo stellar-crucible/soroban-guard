@@ -19,20 +19,30 @@
 //!
 //! let auditor = SorobanAuditor::new(AuditConfig {
 //!     min_level: FindingLevel::Warning,
-//!     enabled_rules: Vec::new(),
+//!     ..AuditConfig::default()
 //! });
 //! let report = auditor.audit_source("vault.rs", source).unwrap();
 //! assert!(report.findings.iter().any(|f| f.rule_id == "SG-AUTH-001"));
+//! assert!(report.findings.iter().any(|f| f.rule_id == "SG-TAINT-001"));
 //! ```
 
+pub mod callgraph;
+pub mod config;
 pub mod report;
 pub mod rules;
+pub mod suppress;
+pub mod taint;
 pub mod visitor;
 
+pub use callgraph::{CallGraph, EffectiveFunctionSummary};
+pub use config::{ConfigError, ProjectConfig};
 pub use report::{AuditReport, Finding, FindingLevel, Remediation};
 pub use rules::{AuditRule, RuleContext, RuleId, RuleRegistry};
+pub use suppress::{SuppressionScope, SuppressionTable};
+pub use taint::{TaintAnalyzer, TaintFlow, TaintSinkKind};
 pub use visitor::ContractVisitor;
 
+use std::collections::HashMap;
 use std::path::Path;
 use thiserror::Error;
 
@@ -52,6 +62,10 @@ pub struct AuditConfig {
     pub min_level: FindingLevel,
     /// List of rule IDs to run (empty means all registered rules).
     pub enabled_rules: Vec<RuleId>,
+    /// List of rule IDs explicitly excluded from execution.
+    pub disabled_rules: Vec<RuleId>,
+    /// Path segments or substrings to exclude during directory traversal.
+    pub exclude_paths: Vec<String>,
 }
 
 impl Default for AuditConfig {
@@ -59,6 +73,8 @@ impl Default for AuditConfig {
         Self {
             min_level: FindingLevel::Info,
             enabled_rules: Vec::new(),
+            disabled_rules: Vec::new(),
+            exclude_paths: vec!["target".to_string()],
         }
     }
 }
@@ -90,12 +106,23 @@ impl SorobanAuditor {
             .map_err(|err| AuditError::Syntax(filename.to_string(), err))?;
 
         let visitor = ContractVisitor::analyze(&file);
+        let suppressions = SuppressionTable::parse(content);
+        let fn_lines: HashMap<&str, usize> = visitor
+            .functions
+            .iter()
+            .map(|f| (f.name.as_str(), f.line))
+            .collect();
+
         let mut report = AuditReport::new(filename);
 
         for rule in self.registry.rules() {
+            let rule_id = rule.id();
             if !self.config.enabled_rules.is_empty()
-                && !self.config.enabled_rules.contains(&rule.id())
+                && !self.config.enabled_rules.contains(&rule_id)
             {
+                continue;
+            }
+            if self.config.disabled_rules.contains(&rule_id) {
                 continue;
             }
 
@@ -104,13 +131,33 @@ impl SorobanAuditor {
                 if finding.file.is_empty() {
                     finding.file = filename.to_string();
                 }
-                if finding.level >= self.config.min_level {
-                    report.add(finding);
+                if finding.level < self.config.min_level {
+                    continue;
                 }
+                let fn_start = fn_lines.get(finding.target.as_str()).copied();
+                if suppressions.is_suppressed(&finding.rule_id, finding.line, fn_start) {
+                    report.suppressed_count += 1;
+                    continue;
+                }
+                report.add(finding);
             }
         }
 
         Ok(report)
+    }
+
+    fn is_excluded(&self, path: &Path) -> bool {
+        let normalized = path.to_string_lossy().replace('\\', "/");
+        if normalized.contains("/target/") || normalized.contains("/.git/") {
+            return true;
+        }
+        self.config.exclude_paths.iter().any(|pattern| {
+            let pat = pattern.trim().replace('\\', "/");
+            !pat.is_empty()
+                && (normalized.contains(&format!("/{pat}/"))
+                    || normalized.ends_with(&format!("/{pat}"))
+                    || normalized.starts_with(&format!("{pat}/")))
+        })
     }
 
     /// Recursively audit all Rust source files in a directory.
@@ -129,15 +176,14 @@ impl SorobanAuditor {
             .into_iter()
             .filter_map(Result::ok)
             .filter(|e| {
-                e.path().extension().is_some_and(|ext| ext == "rs")
-                    && !e.path().to_string_lossy().contains("target")
+                e.path().extension().is_some_and(|ext| ext == "rs") && !self.is_excluded(e.path())
             })
         {
             let file_path = entry.path();
             let content = std::fs::read_to_string(file_path)?;
             let filename = file_path.to_string_lossy().to_string();
             let report = self.audit_source(&filename, &content)?;
-            if !report.is_empty() {
+            if !report.is_empty() || report.suppressed_count > 0 {
                 reports.push(report);
             }
         }

@@ -15,13 +15,16 @@ impl AuditRule for StateMutationAfterCallRule {
     }
 
     fn description(&self) -> &str {
-        "Flags methods where storage updates occur on lines subsequent to an external cross-contract call. While Soroban uses reentrancy prevention at the host level, cross-contract callback state discrepancies remain hazardous."
+        "Flags public contract methods where storage updates occur on lines subsequent to an external cross-contract call. While Soroban uses reentrancy prevention at the host level, cross-contract callback state discrepancies remain hazardous."
     }
 
     fn check(&self, visitor: &ContractVisitor) -> Vec<Finding> {
         let mut findings = Vec::new();
 
         for func in &visitor.functions {
+            if !func.has_contractimpl || !func.is_public {
+                continue;
+            }
             if func.external_calls.is_empty() || func.storage_writes.is_empty() {
                 continue;
             }
@@ -40,8 +43,8 @@ impl AuditRule for StateMutationAfterCallRule {
                         title: format!("State mutation after external call in `{}`", func.name),
                         level: FindingLevel::High,
                         description: format!(
-                            "Function `{}` executes an external contract call at line {} before committing storage modifications at line {}. This violates the checks-effects-interactions pattern.",
-                            func.name, ext.line, subsequent_writes[0].line
+                            "Function `{}` executes an external contract call (`{}.{}`) at line {} before committing storage modifications at line {}. This violates the checks-effects-interactions pattern.",
+                            func.name, ext.callee, ext.method, ext.line, subsequent_writes[0].line
                         ),
                         file: String::new(),
                         line: subsequent_writes[0].line,

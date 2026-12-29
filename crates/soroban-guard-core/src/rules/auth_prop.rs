@@ -15,30 +15,32 @@ impl AuditRule for AuthPropagationRule {
     }
 
     fn description(&self) -> &str {
-        "Detects public functions that forward caller actions to external contracts without explicitly verifying sub-invocation authorization or invoking authorize_as_current_contract."
+        "Detects public functions that forward caller actions to external contracts without explicitly verifying sub-invocation authorization (`require_auth_for_args`) or invoking `authorize_as_current_contract`."
     }
 
     fn check(&self, visitor: &ContractVisitor) -> Vec<Finding> {
         let mut findings = Vec::new();
 
         for func in &visitor.functions {
-            if !func.has_contractimpl {
+            if !func.has_contractimpl || !func.is_public {
                 continue;
             }
 
-            // If function performs external contract calls
-            if !func.external_calls.is_empty() && !func.has_auth_propagation {
-                let call_line = func.external_calls[0].line;
+            let summary = visitor.effective_summary(func);
+
+            // If function performs external contract calls without sub-invocation auth propagation
+            if !summary.external_calls.is_empty() && !summary.has_auth_propagation {
+                let first_call = &summary.external_calls[0];
                 findings.push(Finding {
                     rule_id: self.id().to_string(),
                     title: format!("Missing sub-invocation auth propagation in `{}`", func.name),
                     level: FindingLevel::High,
                     description: format!(
-                        "Function `{}` invokes external contract `{}` at line {} without explicit sub-invocation authorization. Downstream contract may fail authorization checks.",
-                        func.name, func.external_calls[0].callee, call_line
+                        "Function `{}` invokes external contract `{}.{}` at line {} without explicit sub-invocation authorization. Downstream contract calls initiated on behalf of this contract may fail authorization checks.",
+                        func.name, first_call.callee, first_call.method, first_call.line
                     ),
                     file: String::new(),
-                    line: call_line,
+                    line: first_call.line,
                     target: func.name.clone(),
                     remediation: Remediation {
                         advice: "Explicitly grant contract authorization using `env.authorize_as_current_contract(...)` or verify `require_auth_for_args` for delegated signer payloads.".to_string(),

@@ -61,6 +61,33 @@ pub struct AuditReport {
     pub file: String,
     /// Discovered findings.
     pub findings: Vec<Finding>,
+    /// Number of findings suppressed via inline `// soroban-guard: ignore[...]` directives.
+    #[serde(default)]
+    pub suppressed_count: usize,
+}
+
+fn escape_html(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn escape_github_property(input: &str) -> String {
+    input
+        .replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+        .replace(':', "%3A")
+        .replace(',', "%2C")
+}
+
+fn escape_github_message(input: &str) -> String {
+    input
+        .replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
 }
 
 impl AuditReport {
@@ -69,6 +96,7 @@ impl AuditReport {
         Self {
             file: file.to_string(),
             findings: Vec::new(),
+            suppressed_count: 0,
         }
     }
 
@@ -108,6 +136,12 @@ impl AuditReport {
 
         if self.findings.is_empty() {
             out.push_str("No security issues detected.\n");
+            if self.suppressed_count > 0 {
+                out.push_str(&format!(
+                    "\n_({} finding(s) suppressed via inline directives.)_\n",
+                    self.suppressed_count
+                ));
+            }
             return out;
         }
 
@@ -143,6 +177,83 @@ impl AuditReport {
         }
 
         out
+    }
+
+    /// Render a single report as structured JSON with summary metadata.
+    pub fn render_json(&self) -> String {
+        Self::render_json_multi(std::slice::from_ref(self))
+    }
+
+    /// Render aggregated audit reports as structured JSON with severity breakdown.
+    pub fn render_json_multi(reports: &[AuditReport]) -> String {
+        let mut critical = 0usize;
+        let mut high = 0usize;
+        let mut warning = 0usize;
+        let mut info = 0usize;
+        let mut suppressed = 0usize;
+
+        for r in reports {
+            suppressed += r.suppressed_count;
+            for f in &r.findings {
+                match f.level {
+                    FindingLevel::Critical => critical += 1,
+                    FindingLevel::High => high += 1,
+                    FindingLevel::Warning => warning += 1,
+                    FindingLevel::Info => info += 1,
+                }
+            }
+        }
+
+        let payload = serde_json::json!({
+            "tool": "soroban-guard",
+            "version": env!("CARGO_PKG_VERSION"),
+            "summary": {
+                "files_audited": reports.len(),
+                "total_findings": critical + high + warning + info,
+                "suppressed_findings": suppressed,
+                "critical": critical,
+                "high": high,
+                "warning": warning,
+                "info": info
+            },
+            "reports": reports
+        });
+
+        serde_json::to_string_pretty(&payload).unwrap_or_default()
+    }
+
+    /// Render native GitHub Actions workflow annotations (`::error`, `::warning`, `::notice`).
+    pub fn render_github_annotations(&self) -> String {
+        Self::render_github_annotations_multi(std::slice::from_ref(self))
+    }
+
+    /// Render native GitHub Actions workflow annotations across multiple reports.
+    pub fn render_github_annotations_multi(reports: &[AuditReport]) -> String {
+        let mut lines = Vec::new();
+        for report in reports {
+            for f in &report.findings {
+                let cmd = match f.level {
+                    FindingLevel::Critical | FindingLevel::High => "error",
+                    FindingLevel::Warning => "warning",
+                    FindingLevel::Info => "notice",
+                };
+                let file = if f.file.is_empty() {
+                    &report.file
+                } else {
+                    &f.file
+                };
+                let title = format!("[{}] {}", f.rule_id, f.title);
+                lines.push(format!(
+                    "::{} file={},line={},title={}::{}",
+                    cmd,
+                    escape_github_property(file),
+                    f.line.max(1),
+                    escape_github_property(&title),
+                    escape_github_message(&f.description)
+                ));
+            }
+        }
+        lines.join("\n")
     }
 
     /// Render SARIF v2.1.0 JSON compatible with GitHub Code Scanning.
@@ -235,7 +346,10 @@ impl AuditReport {
                 FindingLevel::Info => "#3182ce",
             };
             let patch_html = f.remediation.code_patch.as_deref().map(|p| {
-                format!("<div class=\"code-block\"><div class=\"code-title\">Suggested Remediation</div><pre><code>{}</code></pre></div>", p)
+                format!(
+                    "<div class=\"code-block\"><div class=\"code-title\">Suggested Remediation</div><pre><code>{}</code></pre></div>",
+                    escape_html(p)
+                )
             }).unwrap_or_default();
 
             cards.push_str(&format!(
@@ -252,12 +366,12 @@ impl AuditReport {
                 </div>\n",
                 color,
                 f.level,
-                f.rule_id,
-                f.target,
+                escape_html(&f.rule_id),
+                escape_html(&f.target),
                 f.line,
-                f.title,
-                f.description,
-                f.remediation.advice,
+                escape_html(&f.title),
+                escape_html(&f.description),
+                escape_html(&f.remediation.advice),
                 patch_html
             ));
         }
@@ -306,7 +420,7 @@ impl AuditReport {
             </div>\n\
             </body>\n\
             </html>",
-            file = self.file,
+            file = escape_html(&self.file),
             crit = crit_count,
             high = high_count,
             warn = warn_count,
