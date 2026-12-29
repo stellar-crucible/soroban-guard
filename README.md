@@ -138,6 +138,13 @@ Filter by minimum severity:
 soroban-guard check contracts/ --min-level high
 ```
 
+Run only specific rules, or skip some (both flags are repeatable; `soroban-guard rules` lists the IDs):
+
+```bash
+soroban-guard check contracts/ --rule SG-AUTH-001 --rule SG-TTL-001
+soroban-guard check contracts/ --exclude-rule SG-ARITH-001
+```
+
 ---
 
 ## Symbiosis with `soroban-testkit`

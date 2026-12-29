@@ -40,6 +40,13 @@ Generate an interactive single-page HTML report:
 soroban-guard check contracts/ --format html > report.html
 ```
 
+Run only specific rules, or skip some (both flags are repeatable; unknown IDs are rejected):
+
+```bash
+soroban-guard check contracts/ --rule SG-AUTH-001 --rule SG-TTL-001
+soroban-guard check contracts/ --exclude-rule SG-ARITH-001
+```
+
 Audit newly introduced changes against a baseline commit or file:
 
 ```bash
