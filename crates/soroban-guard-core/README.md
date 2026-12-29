@@ -18,14 +18,23 @@ Part of the **Stellar Crucible** smart contract engineering triad.
   - `SG-AUTH-002`: Cross-contract invocation sub-authentication propagation.
   - `SG-STOR-001`: Temporary storage writes in balance or asset transfer routines.
   - `SG-REENT-001`: State mutations occurring after external cross-contract calls.
-  - `SG-ARITH-001`: Division before multiplication and integer dust hazards.
+  - `SG-ARITH-001`: Unscaled integer division precision loss.
+  - `SG-ARITH-002`: Division before multiplication truncation hazards (`(a / b) * c`, `checked_div().checked_mul()`).
   - `SG-UPG-001`: Unauthenticated contract WASM upgrades (`update_current_contract_wasm`).
-  - `SG-TTL-001`: Persistent storage writes lacking `extend_ttl` renewal.
+  - `SG-TTL-001`: Persistent or instance storage writes lacking `extend_ttl` renewal.
   - `SG-MINT-001`: Token minting routines lacking caller authorization or supply caps.
   - `SG-DATA-001`: Unbounded storage collection growth and loops performing state writes.
+  - `SG-INIT-001`: Re-initializable `init` / `initialize` entrypoints lacking existence guards.
+  - `SG-PANIC-001`: Unchecked `.unwrap()` / `.expect()` reachable from `#[contractimpl]` entrypoints.
+  - `SG-TAINT-001`: Untrusted `Address` parameter taint flow to sensitive storage/call/upgrade sinks.
+- **Inter-Procedural Analysis & Configuration**:
+  - Intra-file call-graph resolution (`CallGraph`) across private helper methods and free functions.
+  - Inline suppression parser (`// soroban-guard: ignore[RULE-ID]`, `// soroban-guard: ignore-all`).
+  - Zero-dependency `soroban-guard.toml` project configuration loader (`ProjectConfig`).
 - **Multi-Format Reporting**:
   - GitHub-flavored Markdown tables.
   - SARIF v2.1.0 for GitHub Code Scanning integration.
+  - Structured JSON summary (`render_json_multi`) and native GitHub Actions annotations (`render_github_annotations_multi`).
   - Interactive standalone HTML reports.
 - **Symbiotic Testkit Invariant Synthesis**:
   - Generates executable `soroban-testkit` invariant regression tests directly from detected vulnerability contexts.
@@ -39,7 +48,7 @@ use std::path::Path;
 
 let config = AuditConfig {
     min_level: FindingLevel::Warning,
-    enabled_rules: Vec::new(), // enable all
+    ..AuditConfig::default()
 };
 
 let auditor = SorobanAuditor::new(config);

@@ -40,6 +40,19 @@ Generate an interactive single-page HTML report:
 soroban-guard check contracts/ --format html > report.html
 ```
 
+Generate native GitHub Actions PR annotations or structured JSON:
+
+```bash
+soroban-guard check contracts/ --format github
+soroban-guard check contracts/ --format json > report.json
+```
+
+Use a project-level `soroban-guard.toml` configuration file (auto-discovered or passed via `--config`):
+
+```bash
+soroban-guard check contracts/ --config soroban-guard.toml
+```
+
 Audit newly introduced changes against a baseline commit or file:
 
 ```bash

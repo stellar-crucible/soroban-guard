@@ -5,6 +5,27 @@ All notable changes to `soroban-guard` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-29
+
+### Added
+- **Inter-Procedural Call-Graph Engine (`callgraph.rs`)**: Resolves intra-file helper calls (`Self::helper`, `self.helper`, free functions) with cycle-safe DFS so authentication (`require_auth`), TTL extensions (`extend_ttl`), storage writes, upgrades, and panic sites propagate accurately from private helpers to public `#[contractimpl]` entrypoints.
+- **AST Parameter Taint Analysis (`taint.rs`, `SG-TAINT-001`)**: Tracks untrusted `Address` parameters through local alias bindings into storage writes, cross-contract calls, and WASM upgrades without caller authentication (closes #8).
+- **Three New Precision Security Rules**:
+  - `SG-INIT-001` (**Critical**): Detects re-initializable `init` / `initialize` / `setup` / `configure` entrypoints lacking an existence guard (`has(...)` / `get(...).is_some()`) or caller auth (closes #27).
+  - `SG-PANIC-001` (**Warning**): Detects unchecked `.unwrap()` / `.expect(...)` calls reachable from public `#[contractimpl]` entrypoints and recommends typed `#[contracterror]` results (closes #26).
+  - `SG-ARITH-002` (**High**): Detects division-before-multiplication truncation patterns (`(a / b) * c`, `checked_div().checked_mul()`, and intermediate quotient scaling) while eliminating false positives on safe multiply-before-divide formulas (closes #29).
+- **Inline Suppression Annotations (`suppress.rs`)**: Supports `// soroban-guard: ignore[RULE-ID, ...]` and `// soroban-guard: ignore-all` on lines or functions with `AuditReport::suppressed_count` telemetry (closes #24).
+- **Project Configuration (`config.rs`, `--config`)**: Zero-dependency auto-discovered `soroban-guard.toml` loader supporting `min_level`, `enabled_rules`, `disabled_rules`, `exclude_paths`, and `deny_warnings` (closes #25).
+- **JSON Summary & GitHub Actions Annotations (`--format json`, `--format github`)**: Adds structured severity-summary JSON and native `::error` / `::warning` / `::notice` workflow commands (closes #31).
+- **Real-World Audit Walkthrough (`docs/src/walkthrough.md`)**: Step-by-step audit guide verified against real `soroban-testkit` AMM pool and milestone escrow contracts (closes #32).
+
+### Fixed
+- Fixed receiver serialization bug in `visitor.rs` (`quote!(#node.receiver)` -> `quote!(#receiver)`) and added recognition for `invoke_contract`, `try_invoke_contract`, and token-client helper invocations.
+- Excluded `#[cfg(test)]` modules, `#[test]` functions, and non-public helper methods from entrypoint-only rules, eliminating false positives on test suites and guarded one-time initializers.
+- Upgraded `SG-MINT-001` to detect authenticated mint routines missing a total supply cap check in addition to unauthenticated minting.
+- Escaped HTML entities in `AuditReport::render_html` so Rust generics (`BytesN<32>`) render safely.
+- Wired `rust-version.workspace = true` in both workspace crates to eliminate Cargo unused-workspace-field warnings.
+
 ## [0.6.0] - 2026-12-06
 
 ### Added

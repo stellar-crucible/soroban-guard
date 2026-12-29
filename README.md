@@ -95,12 +95,24 @@ flowchart TD
 | `SG-AUTH-001` | **Critical** | Authorization | State-modifying function omitting `require_auth()` checks |
 | `SG-STOR-001` | **High** | Storage Lifecycle | Using temporary storage for account balances or allowances |
 | `SG-REENT-001` | **High** | Reentrancy | State mutation following external cross-contract call |
-| `SG-ARITH-001` | **Warning** | Arithmetic | Division before multiplication or integer dust truncation |
+| `SG-ARITH-001` | **Warning** | Arithmetic | Unscaled integer division precision loss |
+| `SG-ARITH-002` | **High** | Arithmetic | Division before multiplication (`(a / b) * c`, `checked_div().checked_mul()`) |
 | `SG-UPG-001` | **Critical** | Governance | Calling `update_current_contract_wasm` without administrator check |
-| `SG-TTL-001` | **High** | State Archival | Persistent storage write lacking `extend_ttl` renewal |
-| `SG-MINT-001` | **Critical** | Tokenomics | Minting routine lacking caller auth or total supply cap |
+| `SG-TTL-001` | **High** | State Archival | Persistent or instance storage write lacking `extend_ttl` renewal |
+| `SG-MINT-001` | **Critical / High** | Tokenomics | Minting routine lacking caller auth or total supply cap |
 | `SG-AUTH-002` | **High** | Invocations | Cross-contract call missing sub-invocation authorization |
 | `SG-DATA-001` | **High** | Resource Limits | Iterative storage writes inside loops or unbounded collection growth |
+| `SG-INIT-001` | **Critical** | Lifecycle | Re-initializable `init` / `initialize` entrypoint lacking existence guard |
+| `SG-PANIC-001` | **Warning** | Reliability | Unchecked `.unwrap()` / `.expect()` reachable from `#[contractimpl]` |
+| `SG-TAINT-001` | **High** | Dataflow | Untrusted `Address` parameter reaching storage, transfer, or upgrade sink without auth |
+
+### Inter-Procedural & Config Capabilities
+
+- **Intra-File Call-Graph Resolution (`callgraph.rs`)**: Propagates `require_auth`, `extend_ttl`, storage writes, upgrades, and panic sites across private helper functions so helper-based patterns produce zero false positives while hidden risks are surfaced.
+- **`#[cfg(test)]` Exclusion**: Test modules and `#[test]` functions are automatically skipped during security scans.
+- **Project Configuration (`soroban-guard.toml`)**: Auto-discovered or passed via `--config <path>` with `min_level`, `enabled_rules`, `disabled_rules`, `exclude_paths`, and `deny_warnings`.
+- **Inline Suppressions**: `// soroban-guard: ignore[SG-AUTH-001, SG-TTL-001]` or `// soroban-guard: ignore-all` with transparent suppressed-count telemetry.
+- **CI-Native Outputs**: `--format text | markdown | sarif | json | github | html` (`--format github` emits native `::error` / `::warning` PR annotations).
 
 ---
 
