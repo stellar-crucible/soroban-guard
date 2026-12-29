@@ -1,7 +1,9 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 use colored::Colorize;
-use soroban_guard_core::{AuditConfig, AuditReport, FindingLevel, RuleRegistry, SorobanAuditor};
+use soroban_guard_core::{
+    AuditConfig, AuditReport, FindingLevel, ProjectConfig, RuleRegistry, SorobanAuditor,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -25,13 +27,17 @@ enum Commands {
         #[arg(default_value = ".")]
         path: PathBuf,
 
+        /// Path to a `soroban-guard.toml` configuration file (auto-discovered if omitted)
+        #[arg(long)]
+        config: Option<PathBuf>,
+
         /// Output format
         #[arg(short, long, value_enum, default_value_t = OutputFormat::Text)]
         format: OutputFormat,
 
-        /// Minimum finding severity to report
-        #[arg(long, value_enum, default_value_t = SeverityArg::Info)]
-        min_level: SeverityArg,
+        /// Minimum finding severity to report (overrides `soroban-guard.toml` when provided)
+        #[arg(long, value_enum)]
+        min_level: Option<SeverityArg>,
 
         /// Exit with non-zero code if findings are present
         #[arg(
@@ -92,6 +98,8 @@ enum OutputFormat {
     Markdown,
     Sarif,
     Html,
+    Json,
+    Github,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
@@ -177,6 +185,7 @@ fn run_check_once(
     let is_diff_mode = diff.is_some();
     let mut new_findings_count = 0;
     let total_findings: usize = reports.iter().map(|r| r.len()).sum();
+    let total_suppressed: usize = reports.iter().map(|r| r.suppressed_count).sum();
 
     for report in &reports {
         for f in &report.findings {
@@ -203,6 +212,15 @@ fn run_check_once(
         OutputFormat::Html => {
             for report in &reports {
                 println!("{}", report.render_html());
+            }
+        }
+        OutputFormat::Json => {
+            println!("{}", AuditReport::render_json_multi(&reports));
+        }
+        OutputFormat::Github => {
+            let annotations = AuditReport::render_github_annotations_multi(&reports);
+            if !annotations.is_empty() {
+                println!("{}", annotations);
             }
         }
         OutputFormat::Text => {
@@ -260,6 +278,17 @@ fn run_check_once(
                 println!();
             }
 
+            if total_suppressed > 0 {
+                println!(
+                    "{}",
+                    format!(
+                        "ℹ Suppressed {} finding(s) via inline `// soroban-guard: ignore[...]` directives.",
+                        total_suppressed
+                    )
+                    .dimmed()
+                );
+            }
+
             if is_diff_mode {
                 println!(
                     "{}",
@@ -314,6 +343,37 @@ fn run_check_once(
     Ok(())
 }
 
+fn load_effective_config(
+    path: &Path,
+    explicit_config: Option<&Path>,
+    cli_min_level: Option<SeverityArg>,
+    cli_deny_warnings: bool,
+    cli_no_deny_warnings: bool,
+) -> Result<(AuditConfig, bool)> {
+    let project_cfg = if let Some(cfg_path) = explicit_config {
+        Some(ProjectConfig::from_file(cfg_path)?)
+    } else {
+        ProjectConfig::discover(path)?.map(|(_, cfg)| cfg)
+    };
+
+    let (mut audit_cfg, cfg_deny) = match project_cfg {
+        Some(cfg) => (cfg.to_audit_config(), cfg.deny_warnings),
+        None => (AuditConfig::default(), true),
+    };
+
+    if let Some(level) = cli_min_level {
+        audit_cfg.min_level = level.into();
+    }
+
+    let deny_warnings = if cli_no_deny_warnings {
+        false
+    } else {
+        cli_deny_warnings && cfg_deny
+    };
+
+    Ok((audit_cfg, deny_warnings))
+}
+
 fn run_cli(cli: Cli) -> Result<()> {
     match cli.command {
         Commands::Rules => {
@@ -332,6 +392,7 @@ fn run_cli(cli: Cli) -> Result<()> {
         }
         Commands::Check {
             path,
+            config,
             format,
             min_level,
             deny_warnings,
@@ -341,12 +402,14 @@ fn run_cli(cli: Cli) -> Result<()> {
             watch_interval_ms,
             watch_cycles,
         } => {
-            let deny_warnings = deny_warnings && !no_deny_warnings;
-            let config = AuditConfig {
-                min_level: min_level.into(),
-                enabled_rules: Vec::new(),
-            };
-            let auditor = SorobanAuditor::new(config);
+            let (audit_config, deny_warnings) = load_effective_config(
+                &path,
+                config.as_deref(),
+                min_level,
+                deny_warnings,
+                no_deny_warnings,
+            )?;
+            let auditor = SorobanAuditor::new(audit_config);
 
             if !watch {
                 return run_check_once(&auditor, &path, format, deny_warnings, diff.as_deref());
@@ -519,16 +582,42 @@ mod tests {
             Cli::try_parse_from(["soroban-guard", "check", vuln.to_str().unwrap()]).unwrap();
         assert!(run_cli(cli_fail).is_err());
 
-        let cli_ok = Cli::try_parse_from([
+        for fmt in ["sarif", "json", "github", "markdown", "html"] {
+            let cli_ok = Cli::try_parse_from([
+                "soroban-guard",
+                "check",
+                vuln.to_str().unwrap(),
+                "--no-deny-warnings",
+                "--format",
+                fmt,
+            ])
+            .unwrap();
+            run_cli(cli_ok).unwrap_or_else(|e| panic!("format {fmt} should succeed: {e}"));
+        }
+    }
+
+    #[test]
+    fn test_cli_config_file_loading() {
+        let vuln = workspace_root().join("examples/contracts/vulnerable_vault.rs");
+        let cfg_path = std::env::temp_dir().join("soroban_guard_test_config.toml");
+        std::fs::write(
+            &cfg_path,
+            "[audit]\nmin_level = \"critical\"\ndisabled_rules = [\"SG-AUTH-001\"]\ndeny_warnings = false\n",
+        )
+        .unwrap();
+
+        let cli = Cli::try_parse_from([
             "soroban-guard",
             "check",
             vuln.to_str().unwrap(),
-            "--no-deny-warnings",
+            "--config",
+            cfg_path.to_str().unwrap(),
             "--format",
-            "sarif",
+            "json",
         ])
         .unwrap();
-        run_cli(cli_ok).expect("non-blocking SARIF audit should succeed");
+        run_cli(cli).expect("config with deny_warnings=false should pass cleanly");
+        let _ = std::fs::remove_file(cfg_path);
     }
 
     #[test]

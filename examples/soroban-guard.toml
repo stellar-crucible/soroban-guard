@@ -1,0 +1,7 @@
+# Sample project-level configuration for `soroban-guard`
+[audit]
+min_level = "warning"
+enabled_rules = []
+disabled_rules = []
+exclude_paths = ["target", "tests"]
+deny_warnings = true
