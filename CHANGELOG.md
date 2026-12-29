@@ -5,6 +5,20 @@ All notable changes to `soroban-guard` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-29
+
+### Added
+- **Cross-Module Multi-File Call-Graph Resolution (`lib.rs`, `visitor.rs`)**: `SorobanAuditor::audit_path` now merges non-contract helper functions across sibling `.rs` modules in a contract directory (e.g. `lib.rs`, `admin.rs`, `storage.rs`) so auth, TTL, init guards, event emissions, and amount validations propagate seamlessly across modules (closes #40).
+- **Two New Soroban Security Rules (16 Total)**:
+  - `SG-TOKEN-001` (**Critical**): Detects SEP-41 asset entrypoints (`transfer`, `mint`, `burn`, `deposit`, `withdraw`, `approve`) accepting signed `amount: i128` without explicit non-negative validation (`amount >= 0` / `amount > 0`) (closes #42).
+  - `SG-RAND-001` (**High**): Detects predictable randomness derived from `env.ledger().timestamp()` or `env.ledger().sequence()` via modulo (`%`) or `env.prng().seed(...)` (closes #41).
+- **Full SARIF v2.1.0 Rule Metadata (`driver.rules` + `helpUri`)**: `AuditReport::render_sarif_multi` now populates every rule's `id`, `name`, `shortDescription`, `fullDescription`, and live `helpUri` link for rich GitHub Code Scanning panels (closes #44).
+- **Config Scaffolding (`soroban-guard init`)**: Generates a documented starter `soroban-guard.toml` with overwrite protection (`--force`) (closes #45).
+- **Multi-File Escrow Example (`examples/multi_file_escrow/`)**: Realistic 3-module Soroban escrow verifying cross-module call-graph resolution with 0 findings.
+
+### Fixed
+- Updated architecture Mermaid diagram, `triad-tutorial.md` (with real `--git` CLI installation and Protocol 23 / WASM workflow), and core crate documentation badge (linking directly to live mdBook Pages).
+
 ## [0.7.0] - 2026-12-29
 
 ### Added

@@ -22,3 +22,5 @@
 - [SG-INIT-001: Re-initializable Entrypoint](rules/init.md)
 - [SG-PANIC-001: Unchecked unwrap/expect](rules/panic.md)
 - [SG-TAINT-001: Untrusted Address Taint Flow](rules/taint.md)
+- [SG-TOKEN-001: Missing Non-Negative Amount Guard](rules/token.md)
+- [SG-RAND-001: Predictable On-Chain Randomness](rules/randomness.md)

@@ -69,19 +69,23 @@ soroban-bench profile examples/scenarios/liquidity_pool.toml
 
 ---
 
-## Step 4: Storage Rent & Archival Forecasting
+## Step 4: WASM Inspection, Storage Rent & Protocol 23 Forecasting
 
-Calculate 30, 90, and 365-day TTL retention fees and Stellar Protocol 20–22 restoration costs:
+Verify your compiled contract stays under Soroban Mainnet's 64 KiB upload limit and forecast Protocol 23 storage costs:
 
 ```bash
-soroban-bench rent --bytes 2048 --tier persistent --ttl 100000 --protocol 22
+# Inspect compiled .wasm binary size, entrypoints, imports, and code rent
+soroban-bench wasm target/wasm32-unknown-unknown/release/vault.wasm --protocol 23
+
+# Forecast multi-entry storage portfolio rent under Protocol 23
+soroban-bench rent --portfolio examples/storage_portfolio.toml --protocol 23
 ```
 
 ---
 
 ## Step 5: Exporting Budget Boundaries to `soroban-testkit`
 
-Lock your benchmark findings into automated regression tests:
+Lock your benchmark findings into automated `BudgetGuard` regression tests:
 
 ```bash
 soroban-bench export-testkit examples/scenarios/liquidity_pool.toml --output tests/benchmark_invariant.rs
@@ -113,22 +117,22 @@ jobs:
       # 1. Static Security Audit with soroban-guard
       - name: Run Soroban Guard Security Audit
         run: |
-          cargo install --path crates/soroban-guard-cli
-          soroban-guard check contracts/ --format markdown > audit_summary.md
-          cat audit_summary.md
+          cargo install --git https://github.com/stellar-crucible/soroban-guard soroban-guard-cli
+          soroban-guard check contracts/ --format github
+          soroban-guard check contracts/ --format sarif --no-deny-warnings > audit.sarif
 
       # 2. Functional & Property Testing with soroban-testkit
       - name: Run Testkit Test Suite
         run: cargo test --workspace
 
-      # 3. Gas Regression Diff Guard with soroban-bench
+      # 3. Per-Step Gas Regression Diff Guard with soroban-bench
       - name: Run Soroban Bench Gas Regression Diff
         run: |
-          cargo install --path crates/soroban-bench-cli
-          soroban-bench run scenarios/main_scenario.toml --output current_metrics.json
+          cargo install --git https://github.com/stellar-crucible/soroban-bench soroban-bench-cli
           soroban-bench diff \
-            --baseline .benchmarks/baseline.json \
-            --current current_metrics.json \
+            --baseline budget.json \
+            --current target/pr_budget.json \
+            --per-step \
             --threshold 5.0 \
             --format markdown > bench_summary.md
           cat bench_summary.md

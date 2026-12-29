@@ -2,7 +2,7 @@
 
 ## `soroban-guard.toml`
 
-Place a `soroban-guard.toml` file in your workspace root (or pass `--config <path>`) to persist audit policy across local runs and CI pipelines. When `--config` is omitted, `soroban-guard check` automatically walks upward from the target path to discover `soroban-guard.toml`.
+Run `soroban-guard init` to generate a documented starter `soroban-guard.toml` in your workspace root (pass `--force` to overwrite an existing file), or pass `--config <path>` explicitly. When `--config` is omitted, `soroban-guard check` automatically walks upward from the target path to discover `soroban-guard.toml`.
 
 ```toml
 [audit]

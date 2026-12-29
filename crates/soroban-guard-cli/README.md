@@ -72,7 +72,15 @@ Watch mode with sub-second feedback on file saves:
 soroban-guard check contracts/ --watch
 ```
 
-### 2. List Registered Security Rules (`rules`)
+### 2. Initialize Project Config (`init`)
+
+Scaffold a documented starter `soroban-guard.toml` configuration file:
+
+```bash
+soroban-guard init
+```
+
+### 3. List Registered Security Rules (`rules`)
 
 ```bash
 soroban-guard rules

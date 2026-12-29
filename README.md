@@ -35,43 +35,40 @@ Soroban Guard operates as a multi-stage static analysis and automated verificati
 
 ```mermaid
 flowchart TD
-    subgraph Input["1. Input Source Code"]
-        RS["Contract Source (.rs)"]
+    subgraph Input["1. Input Contract Workspace"]
+        RS["Single or Multi-File Soroban Crate (.rs)"]
+        CFG["soroban-guard.toml + Inline Suppressions"]
     end
 
-    subgraph Parsing["2. AST Extraction"]
-        SYN["syn AST Parser"]
-        VIS["ContractVisitor"]
-        FUNC["FunctionAnalyzer\n• Storage Access (Persistent/Temp)\n• Auth Invocations (require_auth)\n• Loops & Collection Growth\n• Cross-Contract Calls"]
-        RS --> SYN --> VIS --> FUNC
+    subgraph Parsing["2. AST, Call-Graph & Taint Engine"]
+        SYN["syn AST Parser (skips #[cfg(test)])"]
+        VIS["ContractVisitor + FunctionAnalyzer"]
+        CG["Cross-Module CallGraph\n(Self::helper & sibling modules)"]
+        TAINT["TaintAnalyzer\n(Untrusted Address Flow)"]
+        RS --> SYN --> VIS --> CG & TAINT
     end
 
-    subgraph Rules["3. Security Rule Evaluation"]
-        R1["SG-AUTH-001: Missing Auth"]
-        R2["SG-STOR-001: Temp Storage Hazard"]
-        R3["SG-REENT-001: State Mutation After Call"]
-        R4["SG-ARITH-001: Division Precision Loss"]
-        R5["SG-UPG-001: Unprotected Upgrade"]
-        R6["SG-TTL-001: Missing TTL Extension"]
-        R7["SG-MINT-001: Unbounded Mint"]
-        R8["SG-AUTH-002: Auth Propagation"]
-        R9["SG-DATA-001: Unbounded Storage Growth"]
-        R10["SG-EVENT-001: Missing Event Emission"]
-        FUNC --> R1 & R2 & R3 & R4 & R5 & R6 & R7 & R8 & R9 & R10
+    subgraph Rules["3. 16 Soroban Security Rules"]
+        AUTH["Auth & Lifecycle\nSG-AUTH-001/002 • SG-UPG-001\nSG-INIT-001 • SG-TAINT-001"]
+        STOR["Storage & Resource\nSG-STOR-001 • SG-TTL-001\nSG-DATA-001 • SG-REENT-001"]
+        FIN["DeFi, Tokenomics & Reliability\nSG-ARITH-001/002 • SG-MINT-001\nSG-TOKEN-001 • SG-RAND-001\nSG-PANIC-001 • SG-EVENT-001"]
+        CG & TAINT --> AUTH & STOR & FIN
     end
 
-    subgraph Reporting["4. Multi-Format Exporters"]
-        REP["AuditReport"]
-        R1 & R2 & R3 & R4 & R5 & R6 & R7 & R8 & R9 & R10 --> REP
+    subgraph Reporting["4. CI-Native Exporters"]
+        REP["AuditReport + Suppressions"]
+        CFG --> REP
+        AUTH & STOR & FIN --> REP
         REP --> MD["GitHub Markdown"]
-        REP --> SARIF["SARIF v2.1.0\n(GitHub Code Scanning)"]
+        REP --> SARIF["SARIF v2.1.0\n(driver.rules + helpUri)"]
+        REP --> GH["JSON & GitHub Actions\n(::error / ::warning)"]
         REP --> HTML["Interactive HTML Report"]
     end
 
     subgraph Synthesis["5. Symbiotic Invariant Synthesis"]
         SYNTH["synth-testkit Engine"]
         REP --> SYNTH
-        SYNTH --> TESTKIT["soroban-testkit Property Invariants\n(crates/soroban-testkit-core)"]
+        SYNTH --> TESTKIT["soroban-testkit Property Invariants"]
     end
 ```
 
@@ -107,14 +104,16 @@ flowchart TD
 | `SG-INIT-001` | **Critical** | Lifecycle | Re-initializable `init` / `initialize` entrypoint lacking existence guard |
 | `SG-PANIC-001` | **Warning** | Reliability | Unchecked `.unwrap()` / `.expect()` reachable from `#[contractimpl]` |
 | `SG-TAINT-001` | **High** | Dataflow | Untrusted `Address` parameter reaching storage, transfer, or upgrade sink without auth |
+| `SG-TOKEN-001` | **Critical** | Tokenomics | SEP-41 asset entrypoint accepting signed `amount: i128` without non-negative check |
+| `SG-RAND-001` | **High** | Cryptography | Predictable randomness derived from `env.ledger().timestamp()` or `sequence()` |
 
-### Inter-Procedural & Config Capabilities
+### Cross-Module & Config Capabilities
 
-- **Intra-File Call-Graph Resolution (`callgraph.rs`)**: Propagates `require_auth`, `extend_ttl`, event emissions, storage writes, upgrades, and panic sites across private helper functions so helper-based patterns produce zero false positives while hidden risks are surfaced.
+- **Cross-Module Call-Graph Resolution (`callgraph.rs`)**: Merges helper functions across sibling `.rs` files in a contract crate (e.g. `admin.rs`, `storage.rs`, `lib.rs`) so `require_auth`, `extend_ttl`, `has(...)` guards, event emissions, non-negative checks, upgrades, and panic sites propagate accurately without false positives.
 - **`#[cfg(test)]` Exclusion**: Test modules and `#[test]` functions are automatically skipped during security scans.
-- **Project Configuration (`soroban-guard.toml`)**: Auto-discovered or passed via `--config <path>` with `min_level`, `enabled_rules`, `disabled_rules`, `exclude_paths`, and `deny_warnings`.
+- **Project Configuration (`soroban-guard init` & `soroban-guard.toml`)**: Scaffold via `soroban-guard init`, auto-discovered or passed via `--config <path>` with `min_level`, `enabled_rules`, `disabled_rules`, `exclude_paths`, and `deny_warnings`.
 - **Inline Suppressions**: `// soroban-guard: ignore[SG-AUTH-001, SG-TTL-001]` or `// soroban-guard: ignore-all` with transparent suppressed-count telemetry.
-- **CI-Native Outputs**: `--format text | markdown | sarif | json | github | html` (`--format github` emits native `::error` / `::warning` PR annotations).
+- **CI-Native Outputs**: `--format text | markdown | sarif | json | github | html` (`--format sarif` emits full `tool.driver.rules` descriptors & live `helpUri` links; `--format github` emits native `::error` / `::warning` PR annotations).
 
 ---
 
