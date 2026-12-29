@@ -17,6 +17,7 @@ pub struct ContractFunction {
     pub writes_in_loop: Vec<StorageAccess>,
     pub has_auth_propagation: bool,
     pub has_upgrade_call: bool,
+    pub event_emissions: Vec<EventEmission>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +56,13 @@ pub struct ArithmeticOp {
 
 #[derive(Debug, Clone)]
 pub struct TtlExtension {
+    pub line: usize,
+}
+
+/// A contract event emission: `env.events().publish(topics, data)`, or
+/// `event.publish(&env)` on a `#[contractevent]` type.
+#[derive(Debug, Clone)]
+pub struct EventEmission {
     pub line: usize,
 }
 
@@ -101,6 +109,7 @@ impl<'ast> Visit<'ast> for ContractVisitor {
                     in_loop_depth: 0,
                     has_auth_propagation: false,
                     has_upgrade_call: false,
+                    event_emissions: Vec::new(),
                 };
                 fn_analyzer.visit_impl_item_fn(method);
 
@@ -117,6 +126,7 @@ impl<'ast> Visit<'ast> for ContractVisitor {
                     writes_in_loop: fn_analyzer.writes_in_loop,
                     has_auth_propagation: fn_analyzer.has_auth_propagation,
                     has_upgrade_call: fn_analyzer.has_upgrade_call,
+                    event_emissions: fn_analyzer.event_emissions,
                 });
             }
         }
@@ -139,6 +149,7 @@ struct FunctionAnalyzer {
     in_loop_depth: usize,
     has_auth_propagation: bool,
     has_upgrade_call: bool,
+    event_emissions: Vec<EventEmission>,
 }
 
 impl<'ast> Visit<'ast> for FunctionAnalyzer {
@@ -182,6 +193,19 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
 
         // Check cross-contract client invocations
         let receiver_str = quote::quote!(#node.receiver).to_string();
+
+        // Check contract event emission: `env.events().publish(topics, data)`, or the
+        // `#[contractevent]` style `MyEvent { .. }.publish(&env)` (single argument).
+        if method_name == "publish" {
+            let receiver = &node.receiver;
+            let is_events_publish = quote::quote!(#receiver)
+                .to_string()
+                .replace(' ', "")
+                .ends_with("events()");
+            if is_events_publish || node.args.len() == 1 {
+                self.event_emissions.push(EventEmission { line });
+            }
+        }
         if receiver_str.contains("client") || receiver_str.contains("Client") {
             self.external_calls.push(ExternalCall {
                 callee: receiver_str,

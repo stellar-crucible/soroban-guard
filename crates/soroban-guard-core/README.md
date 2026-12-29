@@ -23,6 +23,7 @@ Part of the **Stellar Crucible** smart contract engineering triad.
   - `SG-TTL-001`: Persistent storage writes lacking `extend_ttl` renewal.
   - `SG-MINT-001`: Token minting routines lacking caller authorization or supply caps.
   - `SG-DATA-001`: Unbounded storage collection growth and loops performing state writes.
+  - `SG-EVENT-001`: Sensitive state mutations (admin rotation, upgrade, transfer, mint, burn, withdraw) that publish no contract event.
 - **Multi-Format Reporting**:
   - GitHub-flavored Markdown tables.
   - SARIF v2.1.0 for GitHub Code Scanning integration.

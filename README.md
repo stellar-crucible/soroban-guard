@@ -56,12 +56,13 @@ flowchart TD
         R7["SG-MINT-001: Unbounded Mint"]
         R8["SG-AUTH-002: Auth Propagation"]
         R9["SG-DATA-001: Unbounded Storage Growth"]
-        FUNC --> R1 & R2 & R3 & R4 & R5 & R6 & R7 & R8 & R9
+        R10["SG-EVENT-001: Missing Event Emission"]
+        FUNC --> R1 & R2 & R3 & R4 & R5 & R6 & R7 & R8 & R9 & R10
     end
 
     subgraph Reporting["4. Multi-Format Exporters"]
         REP["AuditReport"]
-        R1 & R2 & R3 & R4 & R5 & R6 & R7 & R8 & R9 --> REP
+        R1 & R2 & R3 & R4 & R5 & R6 & R7 & R8 & R9 & R10 --> REP
         REP --> MD["GitHub Markdown"]
         REP --> SARIF["SARIF v2.1.0\n(GitHub Code Scanning)"]
         REP --> HTML["Interactive HTML Report"]
@@ -101,6 +102,7 @@ flowchart TD
 | `SG-MINT-001` | **Critical** | Tokenomics | Minting routine lacking caller auth or total supply cap |
 | `SG-AUTH-002` | **High** | Invocations | Cross-contract call missing sub-invocation authorization |
 | `SG-DATA-001` | **High** | Resource Limits | Iterative storage writes inside loops or unbounded collection growth |
+| `SG-EVENT-001` | **Info** | Observability | Admin rotation, upgrade, transfer, mint, burn or withdrawal that publishes no contract event |
 
 ---
 

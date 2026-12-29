@@ -42,6 +42,9 @@ impl SecureVault {
         env.storage()
             .persistent()
             .extend_ttl(&key, DAY_IN_LEDGERS * 30, DAY_IN_LEDGERS * 60);
+        // Complies with SG-EVENT-001
+        env.events()
+            .publish((symbol_short!("withdraw"), user), amount);
     }
 
     /// Protected admin rotation verifying both current and new admin auth
@@ -58,6 +61,8 @@ impl SecureVault {
         env.storage()
             .instance()
             .extend_ttl(DAY_IN_LEDGERS * 30, DAY_IN_LEDGERS * 60);
+        env.events()
+            .publish((symbol_short!("set_admin"), current_admin), new_admin);
     }
 
     /// Protected fee calculation with safe checked multiplication

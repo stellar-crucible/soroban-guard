@@ -102,6 +102,10 @@ fn test_auditor_detects_vulnerabilities() {
     let has_auth_prop = report.findings.iter().any(|f| f.rule_id == "SG-AUTH-002");
     assert!(has_auth_prop, "Auth propagation finding expected");
 
+    // Should flag sensitive mutations without event emission (SG-EVENT-001)
+    let has_event_finding = report.findings.iter().any(|f| f.rule_id == "SG-EVENT-001");
+    assert!(has_event_finding, "Missing event emission finding expected");
+
     // Verify markdown rendering
     let md = report.render_markdown();
     assert!(md.contains("Security Audit Report"));
@@ -225,4 +229,120 @@ fn test_severity_filtering_threshold() {
     for finding in &report.findings {
         assert_eq!(finding.level, FindingLevel::Critical);
     }
+}
+
+const SILENT_SENSITIVE_CONTRACT: &str = r#"
+use soroban_sdk::{contract, contractimpl, Address, BytesN, Env};
+
+#[contract]
+pub struct Treasury;
+
+#[contractimpl]
+impl Treasury {
+    pub fn set_admin(env: Env, admin: Address, new_admin: Address) {
+        admin.require_auth();
+        env.storage().instance().set(&ADMIN, &new_admin);
+    }
+
+    pub fn upgrade(env: Env, admin: Address, hash: BytesN<32>) {
+        admin.require_auth();
+        env.deployer().update_current_contract_wasm(hash);
+    }
+
+    pub fn withdraw(env: Env, to: Address, amount: i128, token_client: TokenClient) {
+        to.require_auth();
+        token_client.transfer(&env.current_contract_address(), &to, &amount);
+    }
+
+    pub fn burn_from(env: Env, from: Address, amount: i128) {
+        from.require_auth();
+        env.storage().persistent().set(&from, &amount);
+    }
+
+    // Not a sensitive entry point: no finding expected
+    pub fn deposit(env: Env, from: Address, amount: i128) {
+        from.require_auth();
+        env.storage().persistent().set(&from, &amount);
+    }
+
+    // Sensitive name, but reads state only: no finding expected
+    pub fn transfer_limit(env: Env) -> i128 {
+        env.storage().instance().get(&LIMIT).unwrap_or(0)
+    }
+}
+
+impl Treasury {
+    // Not a contract entry point: no finding expected
+    fn mint_internal(env: &Env, to: &Address, amount: i128) {
+        env.storage().persistent().set(to, &amount);
+    }
+}
+"#;
+
+const EMITTING_CONTRACT: &str = r#"
+use soroban_sdk::{contract, contractevent, contractimpl, symbol_short, Address, Env};
+
+#[contractevent]
+pub struct Minted {
+    to: Address,
+    amount: i128,
+}
+
+#[contract]
+pub struct Treasury;
+
+#[contractimpl]
+impl Treasury {
+    pub fn set_admin(env: Env, admin: Address, new_admin: Address) {
+        admin.require_auth();
+        env.storage().instance().set(&ADMIN, &new_admin);
+        env.events().publish((symbol_short!("set_admin"), admin), new_admin);
+    }
+
+    pub fn mint(env: Env, admin: Address, to: Address, amount: i128) {
+        admin.require_auth();
+        env.storage().persistent().set(&to, &amount);
+        Minted { to, amount }.publish(&env);
+    }
+}
+"#;
+
+fn event_findings(source: &str) -> Vec<soroban_guard_core::Finding> {
+    let auditor = SorobanAuditor::new(AuditConfig {
+        min_level: FindingLevel::Info,
+        enabled_rules: vec!["SG-EVENT-001".into()],
+    });
+    auditor
+        .audit_source("treasury.rs", source)
+        .expect("audit should succeed")
+        .findings
+}
+
+#[test]
+fn test_missing_event_emission_detected_on_sensitive_mutations() {
+    let findings = event_findings(SILENT_SENSITIVE_CONTRACT);
+
+    let mut targets: Vec<&str> = findings.iter().map(|f| f.target.as_str()).collect();
+    targets.sort_unstable();
+    assert_eq!(
+        targets,
+        vec!["burn_from", "set_admin", "upgrade", "withdraw"]
+    );
+
+    for f in &findings {
+        assert_eq!(f.rule_id, "SG-EVENT-001");
+        assert_eq!(f.level, FindingLevel::Info);
+        let invariant = f.remediation.testkit_invariant.as_deref().unwrap();
+        assert!(invariant.contains("soroban_testkit_assert::EventMatcher"));
+        assert!(invariant.contains(&format!("with_topic(\"{}\")", f.target)));
+    }
+}
+
+#[test]
+fn test_missing_event_emission_passes_when_events_are_published() {
+    let findings = event_findings(EMITTING_CONTRACT);
+    assert!(
+        findings.is_empty(),
+        "events().publish(..) and #[contractevent] .publish(&env) should satisfy SG-EVENT-001"
+    );
 }

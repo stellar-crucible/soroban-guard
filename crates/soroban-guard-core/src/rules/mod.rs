@@ -5,6 +5,7 @@ use std::fmt;
 pub mod arithmetic;
 pub mod auth;
 pub mod auth_prop;
+pub mod events;
 pub mod mint;
 pub mod reentrancy;
 pub mod storage;
@@ -85,6 +86,7 @@ impl RuleRegistry {
         registry.register(mint::UnboundedMintRule);
         registry.register(auth_prop::AuthPropagationRule);
         registry.register(unbounded_data::UnboundedDataGrowthRule);
+        registry.register(events::MissingEventEmissionRule);
         registry
     }
 }
