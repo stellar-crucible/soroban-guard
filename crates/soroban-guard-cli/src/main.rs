@@ -2,7 +2,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 use colored::Colorize;
 use soroban_guard_core::{
-    AuditConfig, AuditReport, FindingLevel, ProjectConfig, RuleRegistry, SorobanAuditor,
+    AuditConfig, AuditReport, FindingLevel, ProjectConfig, RuleId, RuleRegistry, SorobanAuditor,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -38,6 +38,14 @@ enum Commands {
         /// Minimum finding severity to report (overrides `soroban-guard.toml` when provided)
         #[arg(long, value_enum)]
         min_level: Option<SeverityArg>,
+
+        /// Only run this rule (repeatable, e.g. `--rule SG-AUTH-001 --rule SG-TTL-001`)
+        #[arg(long = "rule", value_name = "RULE_ID")]
+        rules: Vec<String>,
+
+        /// Skip this rule (repeatable, e.g. `--exclude-rule SG-ARITH-001`)
+        #[arg(long = "exclude-rule", value_name = "RULE_ID")]
+        exclude_rules: Vec<String>,
 
         /// Exit with non-zero code if findings are present
         #[arg(
@@ -124,6 +132,53 @@ impl From<SeverityArg> for FindingLevel {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     run_cli(cli)
+}
+
+/// Turn the `--rule` / `--exclude-rule` flags into the rule list for [`AuditConfig`].
+///
+/// Returns an empty list (meaning "all rules") when neither flag is given. Unknown rule IDs
+/// and selections that leave no rule to run are rejected with an error listing valid IDs.
+fn resolve_enabled_rules(include: &[String], exclude: &[String]) -> Result<Vec<RuleId>> {
+    if include.is_empty() && exclude.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let registry = RuleRegistry::default_rules();
+    let known: Vec<RuleId> = registry.rules().iter().map(|r| r.id()).collect();
+    let valid_list = known
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    for (flag, ids) in [("--rule", include), ("--exclude-rule", exclude)] {
+        if let Some(unknown) = ids
+            .iter()
+            .find(|id| !known.contains(&RuleId::from(id.as_str())))
+        {
+            anyhow::bail!(
+                "Unknown rule ID `{}` passed to {}. Valid rule IDs: {}",
+                unknown,
+                flag,
+                valid_list
+            );
+        }
+    }
+
+    let enabled: Vec<RuleId> = known
+        .into_iter()
+        .filter(|id| include.is_empty() || include.iter().any(|i| i == &id.0))
+        .filter(|id| !exclude.iter().any(|e| e == &id.0))
+        .collect();
+
+    if enabled.is_empty() {
+        anyhow::bail!(
+            "No rules left to run after applying --rule/--exclude-rule. Valid rule IDs: {}",
+            valid_list
+        );
+    }
+
+    Ok(enabled)
 }
 
 fn collect_rs_mtimes(path: &Path) -> BTreeMap<PathBuf, SystemTime> {
@@ -347,6 +402,8 @@ fn load_effective_config(
     path: &Path,
     explicit_config: Option<&Path>,
     cli_min_level: Option<SeverityArg>,
+    cli_rules: &[String],
+    cli_exclude_rules: &[String],
     cli_deny_warnings: bool,
     cli_no_deny_warnings: bool,
 ) -> Result<(AuditConfig, bool)> {
@@ -363,6 +420,10 @@ fn load_effective_config(
 
     if let Some(level) = cli_min_level {
         audit_cfg.min_level = level.into();
+    }
+
+    if !cli_rules.is_empty() || !cli_exclude_rules.is_empty() {
+        audit_cfg.enabled_rules = resolve_enabled_rules(cli_rules, cli_exclude_rules)?;
     }
 
     let deny_warnings = if cli_no_deny_warnings {
@@ -395,6 +456,8 @@ fn run_cli(cli: Cli) -> Result<()> {
             config,
             format,
             min_level,
+            rules,
+            exclude_rules,
             deny_warnings,
             no_deny_warnings,
             diff,
@@ -406,6 +469,8 @@ fn run_cli(cli: Cli) -> Result<()> {
                 &path,
                 config.as_deref(),
                 min_level,
+                &rules,
+                &exclude_rules,
                 deny_warnings,
                 no_deny_warnings,
             )?;
@@ -667,6 +732,137 @@ mod tests {
         ])
         .unwrap();
         run_cli(cli).expect("watch mode should complete bounded poll cycle cleanly");
+    }
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn audited_rule_ids(enabled_rules: Vec<RuleId>) -> Vec<String> {
+        let vuln = workspace_root().join("examples/contracts/vulnerable_vault.rs");
+        let auditor = SorobanAuditor::new(AuditConfig {
+            min_level: FindingLevel::Info,
+            enabled_rules,
+            ..AuditConfig::default()
+        });
+        auditor
+            .audit_path(vuln)
+            .unwrap()
+            .into_iter()
+            .flat_map(|r| r.findings)
+            .map(|f| f.rule_id)
+            .collect()
+    }
+
+    #[test]
+    fn test_resolve_enabled_rules_defaults_to_all() {
+        assert!(resolve_enabled_rules(&[], &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_resolve_enabled_rules_include_only() {
+        let enabled =
+            resolve_enabled_rules(&ids(&["SG-AUTH-001", "SG-TTL-001", "SG-AUTH-001"]), &[])
+                .unwrap();
+        assert_eq!(
+            enabled,
+            vec![RuleId::from("SG-AUTH-001"), RuleId::from("SG-TTL-001")]
+        );
+
+        let found = audited_rule_ids(enabled);
+        assert!(!found.is_empty());
+        assert!(found
+            .iter()
+            .all(|id| id == "SG-AUTH-001" || id == "SG-TTL-001"));
+    }
+
+    #[test]
+    fn test_resolve_enabled_rules_exclude() {
+        let enabled = resolve_enabled_rules(&[], &ids(&["SG-ARITH-001"])).unwrap();
+        let all = RuleRegistry::default_rules().rules().len();
+        assert_eq!(enabled.len(), all - 1);
+        assert!(!enabled.contains(&RuleId::from("SG-ARITH-001")));
+
+        assert!(audited_rule_ids(Vec::new())
+            .iter()
+            .any(|id| id == "SG-ARITH-001"));
+        assert!(!audited_rule_ids(enabled)
+            .iter()
+            .any(|id| id == "SG-ARITH-001"));
+    }
+
+    #[test]
+    fn test_resolve_enabled_rules_include_and_exclude() {
+        let enabled = resolve_enabled_rules(
+            &ids(&["SG-AUTH-001", "SG-ARITH-001"]),
+            &ids(&["SG-ARITH-001"]),
+        )
+        .unwrap();
+        assert_eq!(enabled, vec![RuleId::from("SG-AUTH-001")]);
+    }
+
+    #[test]
+    fn test_resolve_enabled_rules_rejects_unknown_ids() {
+        let err = resolve_enabled_rules(&ids(&["SG-NOPE-001"]), &[])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Unknown rule ID `SG-NOPE-001` passed to --rule"));
+        assert!(err.contains("SG-AUTH-001"));
+        assert!(err.contains("SG-DATA-001"));
+
+        let err = resolve_enabled_rules(&[], &ids(&["sg-arith-001"]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("passed to --exclude-rule"));
+    }
+
+    #[test]
+    fn test_resolve_enabled_rules_rejects_empty_selection() {
+        let err = resolve_enabled_rules(&ids(&["SG-AUTH-001"]), &ids(&["SG-AUTH-001"]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("No rules left to run"));
+    }
+
+    #[test]
+    fn test_cli_check_rule_flags() {
+        let vuln = workspace_root().join("examples/contracts/vulnerable_vault.rs");
+
+        let cli = Cli::try_parse_from([
+            "soroban-guard",
+            "check",
+            vuln.to_str().unwrap(),
+            "--rule",
+            "SG-AUTH-001",
+            "--rule",
+            "SG-TTL-001",
+            "--exclude-rule",
+            "SG-ARITH-001",
+        ])
+        .unwrap();
+        match &cli.command {
+            Commands::Check {
+                rules,
+                exclude_rules,
+                ..
+            } => {
+                assert_eq!(rules, &ids(&["SG-AUTH-001", "SG-TTL-001"]));
+                assert_eq!(exclude_rules, &ids(&["SG-ARITH-001"]));
+            }
+            _ => panic!("expected check subcommand"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "soroban-guard",
+            "check",
+            vuln.to_str().unwrap(),
+            "--no-deny-warnings",
+            "--rule",
+            "SG-BOGUS-999",
+        ])
+        .unwrap();
+        let err = run_cli(cli).unwrap_err().to_string();
+        assert!(err.contains("Unknown rule ID `SG-BOGUS-999`"));
     }
 
     #[test]

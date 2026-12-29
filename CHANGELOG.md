@@ -10,10 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Inter-Procedural Call-Graph Engine (`callgraph.rs`)**: Resolves intra-file helper calls (`Self::helper`, `self.helper`, free functions) with cycle-safe DFS so authentication (`require_auth`), TTL extensions (`extend_ttl`), storage writes, upgrades, and panic sites propagate accurately from private helpers to public `#[contractimpl]` entrypoints.
 - **AST Parameter Taint Analysis (`taint.rs`, `SG-TAINT-001`)**: Tracks untrusted `Address` parameters through local alias bindings into storage writes, cross-contract calls, and WASM upgrades without caller authentication (closes #8).
-- **Three New Precision Security Rules**:
+- **Four New Precision Security Rules (14 Total)**:
+  - `SG-EVENT-001` (**Info**): Detects sensitive state mutations (`set_admin`, `upgrade`, `transfer`, `mint`, `burn`, `withdraw`) that publish no contract event (`env.events().publish` or `#[contractevent]` `.publish(&env)`) (contributed in #39, closes #28).
   - `SG-INIT-001` (**Critical**): Detects re-initializable `init` / `initialize` / `setup` / `configure` entrypoints lacking an existence guard (`has(...)` / `get(...).is_some()`) or caller auth (closes #27).
   - `SG-PANIC-001` (**Warning**): Detects unchecked `.unwrap()` / `.expect(...)` calls reachable from public `#[contractimpl]` entrypoints and recommends typed `#[contracterror]` results (closes #26).
   - `SG-ARITH-002` (**High**): Detects division-before-multiplication truncation patterns (`(a / b) * c`, `checked_div().checked_mul()`, and intermediate quotient scaling) while eliminating false positives on safe multiply-before-divide formulas (closes #29).
+- **Targeted Rule Selection (`--rule` / `--exclude-rule`)**: Repeatable CLI flags with unknown-ID validation (contributed in #38, closes #30).
 - **Inline Suppression Annotations (`suppress.rs`)**: Supports `// soroban-guard: ignore[RULE-ID, ...]` and `// soroban-guard: ignore-all` on lines or functions with `AuditReport::suppressed_count` telemetry (closes #24).
 - **Project Configuration (`config.rs`, `--config`)**: Zero-dependency auto-discovered `soroban-guard.toml` loader supporting `min_level`, `enabled_rules`, `disabled_rules`, `exclude_paths`, and `deny_warnings` (closes #25).
 - **JSON Summary & GitHub Actions Annotations (`--format json`, `--format github`)**: Adds structured severity-summary JSON and native `::error` / `::warning` / `::notice` workflow commands (closes #31).

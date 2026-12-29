@@ -56,12 +56,13 @@ flowchart TD
         R7["SG-MINT-001: Unbounded Mint"]
         R8["SG-AUTH-002: Auth Propagation"]
         R9["SG-DATA-001: Unbounded Storage Growth"]
-        FUNC --> R1 & R2 & R3 & R4 & R5 & R6 & R7 & R8 & R9
+        R10["SG-EVENT-001: Missing Event Emission"]
+        FUNC --> R1 & R2 & R3 & R4 & R5 & R6 & R7 & R8 & R9 & R10
     end
 
     subgraph Reporting["4. Multi-Format Exporters"]
         REP["AuditReport"]
-        R1 & R2 & R3 & R4 & R5 & R6 & R7 & R8 & R9 --> REP
+        R1 & R2 & R3 & R4 & R5 & R6 & R7 & R8 & R9 & R10 --> REP
         REP --> MD["GitHub Markdown"]
         REP --> SARIF["SARIF v2.1.0\n(GitHub Code Scanning)"]
         REP --> HTML["Interactive HTML Report"]
@@ -102,13 +103,14 @@ flowchart TD
 | `SG-MINT-001` | **Critical / High** | Tokenomics | Minting routine lacking caller auth or total supply cap |
 | `SG-AUTH-002` | **High** | Invocations | Cross-contract call missing sub-invocation authorization |
 | `SG-DATA-001` | **High** | Resource Limits | Iterative storage writes inside loops or unbounded collection growth |
+| `SG-EVENT-001` | **Info** | Observability | Admin rotation, upgrade, transfer, mint, burn or withdrawal that publishes no contract event |
 | `SG-INIT-001` | **Critical** | Lifecycle | Re-initializable `init` / `initialize` entrypoint lacking existence guard |
 | `SG-PANIC-001` | **Warning** | Reliability | Unchecked `.unwrap()` / `.expect()` reachable from `#[contractimpl]` |
 | `SG-TAINT-001` | **High** | Dataflow | Untrusted `Address` parameter reaching storage, transfer, or upgrade sink without auth |
 
 ### Inter-Procedural & Config Capabilities
 
-- **Intra-File Call-Graph Resolution (`callgraph.rs`)**: Propagates `require_auth`, `extend_ttl`, storage writes, upgrades, and panic sites across private helper functions so helper-based patterns produce zero false positives while hidden risks are surfaced.
+- **Intra-File Call-Graph Resolution (`callgraph.rs`)**: Propagates `require_auth`, `extend_ttl`, event emissions, storage writes, upgrades, and panic sites across private helper functions so helper-based patterns produce zero false positives while hidden risks are surfaced.
 - **`#[cfg(test)]` Exclusion**: Test modules and `#[test]` functions are automatically skipped during security scans.
 - **Project Configuration (`soroban-guard.toml`)**: Auto-discovered or passed via `--config <path>` with `min_level`, `enabled_rules`, `disabled_rules`, `exclude_paths`, and `deny_warnings`.
 - **Inline Suppressions**: `// soroban-guard: ignore[SG-AUTH-001, SG-TTL-001]` or `// soroban-guard: ignore-all` with transparent suppressed-count telemetry.
@@ -148,6 +150,13 @@ Filter by minimum severity:
 
 ```bash
 soroban-guard check contracts/ --min-level high
+```
+
+Run only specific rules, or skip some (both flags are repeatable; `soroban-guard rules` lists the IDs):
+
+```bash
+soroban-guard check contracts/ --rule SG-AUTH-001 --rule SG-TTL-001
+soroban-guard check contracts/ --exclude-rule SG-ARITH-001
 ```
 
 ---

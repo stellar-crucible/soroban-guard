@@ -34,6 +34,7 @@ pub struct ContractFunction {
     pub ttl_extensions: Vec<TtlExtension>,
     pub writes_in_loop: Vec<StorageAccess>,
     pub panic_calls: Vec<PanicCall>,
+    pub event_emissions: Vec<EventEmission>,
     pub called_helpers: Vec<String>,
     pub taint_bindings: Vec<(String, String)>,
     pub compared_idents: Vec<String>,
@@ -97,6 +98,13 @@ pub struct PanicCall {
     pub method: String,
     pub line: usize,
     pub receiver: String,
+}
+
+/// A contract event emission: `env.events().publish(topics, data)`, or
+/// `event.publish(&env)` on a `#[contractevent]` type.
+#[derive(Debug, Clone)]
+pub struct EventEmission {
+    pub line: usize,
 }
 
 /// Visitor that analyzes a Soroban contract syntax tree and builds an intra-file call graph.
@@ -242,8 +250,6 @@ fn is_external_receiver(receiver: &Expr, receiver_str: &str, method_name: &str) 
     if receiver_str.contains("client") || receiver_str.contains("Client") {
         return true;
     }
-    // Pattern used in real Soroban contracts: `Self::token_a(&env).transfer(...)`
-    // or `token.transfer(...)` / `share_token.mint(...)`
     if let Expr::Call(call) = receiver {
         let callee_str = quote::quote!(#call).to_string();
         if (callee_str.contains("token") || callee_str.contains("Token"))
@@ -304,8 +310,6 @@ impl<'ast> Visit<'ast> for ContractVisitor {
                 if has_cfg_test_attr(&method.attrs) {
                     continue;
                 }
-                // Trait impl methods inside `#[contractimpl]` lack an explicit `pub` keyword
-                // because trait impl items inherit the trait's visibility.
                 let is_public =
                     node.trait_.is_some() || matches!(method.vis, Visibility::Public(_));
 
@@ -341,6 +345,7 @@ struct FunctionAnalyzer {
     ttl_extensions: Vec<TtlExtension>,
     writes_in_loop: Vec<StorageAccess>,
     panic_calls: Vec<PanicCall>,
+    event_emissions: Vec<EventEmission>,
     called_helpers: Vec<String>,
     taint_bindings: Vec<(String, String)>,
     compared_idents: Vec<String>,
@@ -379,6 +384,7 @@ impl FunctionAnalyzer {
             ttl_extensions: Vec::new(),
             writes_in_loop: Vec::new(),
             panic_calls: Vec::new(),
+            event_emissions: Vec::new(),
             called_helpers: Vec::new(),
             taint_bindings: Vec::new(),
             compared_idents: Vec::new(),
@@ -409,6 +415,7 @@ impl FunctionAnalyzer {
             ttl_extensions: self.ttl_extensions,
             writes_in_loop: self.writes_in_loop,
             panic_calls: self.panic_calls,
+            event_emissions: self.event_emissions,
             called_helpers: self.called_helpers,
             taint_bindings: self.taint_bindings,
             compared_idents: self.compared_idents,
@@ -454,7 +461,6 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
                 let init_expr = init.expr.as_ref();
                 let init_str = quote::quote!(#init_expr).to_string();
 
-                // Track aliases to storage handles such as `let instance = env.storage().instance();`
                 if init_str.contains("storage") {
                     let tier = detect_storage_tier(&init_str);
                     if tier != StorageTier::Unknown {
@@ -462,13 +468,11 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
                     }
                 }
 
-                // Track aliases to parameters / local identifiers for taint propagation
                 let source_ident = extract_root_ident(init_expr);
                 if !source_ident.is_empty() && source_ident != var {
                     self.taint_bindings.push((var.clone(), source_ident));
                 }
 
-                // Track local variables that hold an integer division result
                 if expr_contains_div(init_expr) && !expr_contains_mul(init_expr) {
                     self.div_result_vars.insert(var);
                 }
@@ -520,7 +524,6 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
                 .collect();
             match segs.as_slice() {
                 [single] => {
-                    // Skip common constructors/types starting with uppercase
                     if single
                         .chars()
                         .next()
@@ -546,12 +549,10 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
         let args = &node.args;
         let args_repr = quote::quote!(#args).to_string();
 
-        // Track `self.helper(...)` calls
         if receiver_str.trim() == "self" {
             self.record_helper_call(method_name.clone());
         }
 
-        // Check auth checks
         if method_name == "require_auth" || method_name == "require_auth_for_args" {
             let target_ident = extract_root_ident(receiver);
             if method_name == "require_auth_for_args" {
@@ -564,19 +565,16 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
             });
         }
 
-        // Check auth propagation
         if method_name == "authorize_as_current_contract" {
             self.has_auth_propagation = true;
         }
 
-        // Check TTL extension
         if method_name == "extend_ttl" || method_name == "extend_ttl_for_code" {
             let full_str = quote::quote!(#node).to_string();
             let tier = self.resolve_tier(receiver, &full_str);
             self.ttl_extensions.push(TtlExtension { tier, line });
         }
 
-        // Check unchecked panic-inducing unwrap/expect calls
         if method_name == "unwrap" || method_name == "expect" {
             self.panic_calls.push(PanicCall {
                 method: method_name.clone(),
@@ -585,7 +583,14 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
             });
         }
 
-        // Check checked_div / checked_mul chaining for division-before-multiplication
+        // Contract event emission: `env.events().publish(topics, data)` or `#[contractevent]` `.publish(&env)`
+        if method_name == "publish" {
+            let is_events_publish = receiver_str.replace(' ', "").ends_with("events()");
+            if is_events_publish || node.args.len() == 1 {
+                self.event_emissions.push(EventEmission { line });
+            }
+        }
+
         if method_name == "checked_mul" || method_name == "saturating_mul" {
             let recv_has_div = expr_contains_div(receiver)
                 || self.div_result_vars.contains(&extract_root_ident(receiver))
@@ -603,7 +608,6 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
             }
         }
 
-        // Check cross-contract client invocations
         if is_external_receiver(receiver, &receiver_str, &method_name) {
             self.external_calls.push(ExternalCall {
                 callee: receiver_str.clone(),
@@ -613,11 +617,9 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
             });
         }
 
-        // Check storage operations
         if method_name == "set" || method_name == "remove" {
             let expr_str = quote::quote!(#node).to_string();
             let tier = self.resolve_tier(receiver, &expr_str);
-            // Ignore plain Map::set / Vec::set when receiver is clearly not a storage handle
             let is_storage = tier != StorageTier::Unknown || expr_str.contains("storage");
             if is_storage {
                 let access = StorageAccess {
@@ -644,7 +646,6 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
             }
         }
 
-        // Check contract upgrade
         if method_name == "update_current_contract_wasm" {
             self.has_upgrade_call = true;
         }

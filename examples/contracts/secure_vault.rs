@@ -56,7 +56,7 @@ impl SecureVault {
         Ok(())
     }
 
-    /// Secure withdrawal requiring caller authorization and returning typed contract errors
+    /// Secure withdrawal requiring caller authorization, typed errors, and event emission
     pub fn withdraw(env: Env, user: Address, amount: i128) -> Result<(), VaultError> {
         user.require_auth(); // Complies with SG-AUTH-001
         if amount <= 0 {
@@ -76,10 +76,13 @@ impl SecureVault {
         env.storage()
             .persistent()
             .extend_ttl(&key, DAY_IN_LEDGERS * 30, DAY_IN_LEDGERS * 60);
+        // Complies with SG-EVENT-001
+        env.events()
+            .publish((symbol_short!("withdraw"), user), amount);
         Ok(())
     }
 
-    /// Protected admin rotation verifying both current and new admin auth
+    /// Protected admin rotation verifying both current and new admin auth and emitting an event
     pub fn set_admin(env: Env, new_admin: Address) -> Result<(), VaultError> {
         let current_admin: Address = env
             .storage()
@@ -93,6 +96,9 @@ impl SecureVault {
         env.storage()
             .instance()
             .extend_ttl(DAY_IN_LEDGERS * 30, DAY_IN_LEDGERS * 60);
+        // Complies with SG-EVENT-001
+        env.events()
+            .publish((symbol_short!("set_admin"), current_admin), new_admin);
         Ok(())
     }
 

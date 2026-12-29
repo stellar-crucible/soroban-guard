@@ -1,5 +1,6 @@
 use crate::visitor::{
-    AuthCheck, ContractFunction, ExternalCall, PanicCall, StorageAccess, TtlExtension,
+    AuthCheck, ContractFunction, EventEmission, ExternalCall, PanicCall, StorageAccess,
+    TtlExtension,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -18,6 +19,7 @@ pub struct EffectiveFunctionSummary {
     pub external_calls: Vec<ExternalCall>,
     pub ttl_extensions: Vec<TtlExtension>,
     pub panic_calls: Vec<PanicCall>,
+    pub event_emissions: Vec<EventEmission>,
     pub has_auth_propagation: bool,
     pub has_upgrade_call: bool,
     pub has_init_guard: bool,
@@ -85,6 +87,9 @@ impl CallGraph {
             summary
                 .panic_calls
                 .extend(current.panic_calls.iter().cloned());
+            summary
+                .event_emissions
+                .extend(current.event_emissions.iter().cloned());
             summary.has_auth_propagation |= current.has_auth_propagation;
             summary.has_upgrade_call |= current.has_upgrade_call;
             summary.has_init_guard |= current.has_init_guard;

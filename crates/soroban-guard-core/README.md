@@ -24,6 +24,7 @@ Part of the **Stellar Crucible** smart contract engineering triad.
   - `SG-TTL-001`: Persistent or instance storage writes lacking `extend_ttl` renewal.
   - `SG-MINT-001`: Token minting routines lacking caller authorization or supply caps.
   - `SG-DATA-001`: Unbounded storage collection growth and loops performing state writes.
+  - `SG-EVENT-001`: Sensitive state mutations (admin rotation, upgrade, transfer, mint, burn, withdraw) that publish no contract event.
   - `SG-INIT-001`: Re-initializable `init` / `initialize` entrypoints lacking existence guards.
   - `SG-PANIC-001`: Unchecked `.unwrap()` / `.expect()` reachable from `#[contractimpl]` entrypoints.
   - `SG-TAINT-001`: Untrusted `Address` parameter taint flow to sensitive storage/call/upgrade sinks.

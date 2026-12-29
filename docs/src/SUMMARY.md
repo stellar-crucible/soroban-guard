@@ -18,6 +18,7 @@
 - [SG-MINT-001: Unbounded Minting Routine](rules/mint.md)
 - [SG-AUTH-002: Cross-Contract Auth Propagation](rules/auth_prop.md)
 - [SG-DATA-001: Unbounded State Growth](rules/unbounded_data.md)
+- [SG-EVENT-001: Missing Event Emission](rules/events.md)
 - [SG-INIT-001: Re-initializable Entrypoint](rules/init.md)
 - [SG-PANIC-001: Unchecked unwrap/expect](rules/panic.md)
 - [SG-TAINT-001: Untrusted Address Taint Flow](rules/taint.md)
