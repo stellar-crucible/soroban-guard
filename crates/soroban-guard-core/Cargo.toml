@@ -1,5 +1,5 @@
 [package]
-name = "soroban-guard-core"
+name = "soroban-guard-engine"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,7 +7,11 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-description = "Core static analysis engine and vulnerability rules for Soroban contracts"
+description = "Core static analysis engine, cross-module call graph, taint analyzer, and vulnerability rules for Soroban smart contracts"
+
+[lib]
+name = "soroban_guard_core"
+path = "src/lib.rs"
 
 [dependencies]
 syn.workspace = true

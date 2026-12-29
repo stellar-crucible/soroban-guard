@@ -4,6 +4,7 @@
 [![Security](https://github.com/stellar-crucible/soroban-guard/actions/workflows/security.yml/badge.svg)](https://github.com/stellar-crucible/soroban-guard/actions/workflows/security.yml)
 [![Docs](https://img.shields.io/badge/docs-mdBook-blue.svg)](https://stellar-crucible.github.io/soroban-guard/)
 [![Release](https://img.shields.io/github/v/release/stellar-crucible/soroban-guard?color=brightgreen)](https://github.com/stellar-crucible/soroban-guard/releases/latest)
+[![crates.io](https://img.shields.io/crates/v/soroban-guard-cli?label=crates.io&color=brightgreen)](https://crates.io/crates/soroban-guard-cli)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![MSRV](https://img.shields.io/badge/MSRV-1.85%2B-orange.svg)](https://www.rust-lang.org)
 
@@ -120,6 +121,14 @@ flowchart TD
 ## Quickstart & CLI Usage
 
 ### Installation
+
+Install directly from [crates.io](https://crates.io/crates/soroban-guard-cli):
+
+```bash
+cargo install soroban-guard-cli
+```
+
+Or build from source:
 
 ```bash
 cargo install --path crates/soroban-guard-cli

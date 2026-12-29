@@ -249,11 +249,11 @@ dependencies = [
  "clap",
  "colored",
  "serde_json",
- "soroban-guard-core",
+ "soroban-guard-engine",
 ]
 
 [[package]]
-name = "soroban-guard-core"
+name = "soroban-guard-engine"
 version = "0.8.0"
 dependencies = [
  "proc-macro2",

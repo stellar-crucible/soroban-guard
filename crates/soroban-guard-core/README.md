@@ -1,5 +1,6 @@
-# soroban-guard-core
+# soroban-guard-engine (`soroban_guard_core`)
 
+[![crates.io](https://img.shields.io/crates/v/soroban-guard-engine?label=crates.io&color=brightgreen)](https://crates.io/crates/soroban-guard-engine)
 [![Docs](https://img.shields.io/badge/docs-mdBook-blue.svg)](https://stellar-crucible.github.io/soroban-guard/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](../../LICENSE)
 
