@@ -66,6 +66,7 @@ pub struct SecureVault;
 impl SecureVault {
     pub fn deposit(env: Env, caller: Address, amount: i128) {
         caller.require_auth();
+        assert!(amount > 0);
         env.storage().persistent().set(&caller, &amount);
         env.storage().persistent().extend_ttl(&caller, 10_000, 50_000);
     }
@@ -195,6 +196,7 @@ fn test_interprocedural_helper_resolves_auth_and_ttl() {
         }
 
         fn save_balance(env: &Env, user: &Address, amount: i128) {
+            assert!(amount > 0);
             env.storage().persistent().set(user, &amount);
             env.storage().persistent().extend_ttl(user, 10_000, 50_000);
         }
@@ -711,4 +713,107 @@ fn test_missing_event_emission_passes_when_events_are_published() {
         findings.is_empty(),
         "events().publish(..) and #[contractevent] .publish(&env) should satisfy SG-EVENT-001"
     );
+}
+
+#[test]
+fn test_rule_token_negative_amount_guard() {
+    let bad = r#"
+    use soroban_sdk::{contract, contractimpl, Address, Env};
+    #[contract]
+    pub struct NaiveToken;
+    #[contractimpl]
+    impl NaiveToken {
+        pub fn transfer(env: Env, from: Address, to: Address, amount: i128) {
+            from.require_auth();
+            env.storage().persistent().set(&to, &amount);
+            env.storage().persistent().extend_ttl(&to, 1000, 5000);
+        }
+    }
+    "#;
+    let auditor = SorobanAuditor::default();
+    let r = auditor.audit_source("naive_token.rs", bad).unwrap();
+    assert!(
+        r.findings
+            .iter()
+            .any(|f| f.rule_id == "SG-TOKEN-001" && f.level == FindingLevel::Critical),
+        "Transfer missing amount >= 0 check must trigger SG-TOKEN-001 Critical"
+    );
+}
+
+#[test]
+fn test_rule_predictable_ledger_randomness() {
+    let lottery = r#"
+    use soroban_sdk::{contract, contractimpl, Env};
+    #[contract]
+    pub struct Lottery;
+    #[contractimpl]
+    impl Lottery {
+        pub fn draw_winner(env: Env, participants: u64) -> u64 {
+            let ts = env.ledger().timestamp();
+            ts % participants
+        }
+
+        pub fn draw_seeded(env: Env) -> u64 {
+            let seq = env.ledger().sequence();
+            env.prng().seed(seq);
+            env.prng().gen_range(0..100)
+        }
+    }
+    "#;
+    let auditor = SorobanAuditor::default();
+    let r = auditor.audit_source("lottery.rs", lottery).unwrap();
+    let rand_findings: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == "SG-RAND-001")
+        .collect();
+    assert_eq!(
+        rand_findings.len(),
+        2,
+        "Both timestamp modulo and sequence PRNG seed must trigger SG-RAND-001"
+    );
+}
+
+#[test]
+fn test_multi_file_cross_module_call_graph_analysis() {
+    let multi_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("examples/multi_file_escrow");
+
+    let auditor = SorobanAuditor::default();
+    let reports = auditor.audit_path(&multi_dir).unwrap();
+    let total_findings: usize = reports.iter().map(|r| r.len()).sum();
+    assert_eq!(
+        total_findings,
+        0,
+        "Multi-file escrow using cross-module auth, TTL, init-guard, and non-negative helpers should pass with 0 findings; got: {:?}",
+        reports
+    );
+}
+
+#[test]
+fn test_sarif_contains_driver_rule_descriptors_and_help_uris() {
+    let auditor = SorobanAuditor::default();
+    let report = auditor
+        .audit_source("vulnerable.rs", VULNERABLE_CONTRACT)
+        .unwrap();
+    let sarif: serde_json::Value =
+        serde_json::from_str(&report.render_sarif()).expect("valid SARIF JSON");
+    let rules = sarif["runs"][0]["tool"]["driver"]["rules"]
+        .as_array()
+        .expect("SARIF driver.rules must be present");
+    assert!(
+        rules.len() >= 16,
+        "Expected >= 16 rule descriptors in SARIF driver.rules, got {}",
+        rules.len()
+    );
+    assert!(rules.iter().any(|r| {
+        r["id"] == "SG-TOKEN-001"
+            && r["helpUri"]
+                .as_str()
+                .is_some_and(|u| u.ends_with("/rules/token.html"))
+    }));
 }

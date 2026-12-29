@@ -10,9 +10,11 @@ pub mod events;
 pub mod init;
 pub mod mint;
 pub mod panic;
+pub mod randomness;
 pub mod reentrancy;
 pub mod storage;
 pub mod taint;
+pub mod token;
 pub mod ttl;
 pub mod unbounded_data;
 pub mod upgrade;
@@ -49,6 +51,30 @@ pub trait AuditRule: Send + Sync {
     fn description(&self) -> &str;
     /// Execute the audit check across the parsed AST visitor.
     fn check(&self, visitor: &ContractVisitor) -> Vec<Finding>;
+}
+
+/// Resolve the published mdBook documentation URL for a built-in rule ID.
+pub fn rule_help_uri(rule_id: &str) -> String {
+    let page = match rule_id {
+        "SG-AUTH-001" => "rules/auth.html",
+        "SG-STOR-001" => "rules/storage.html",
+        "SG-REENT-001" => "rules/reentrancy.html",
+        "SG-ARITH-001" => "rules/arithmetic.html",
+        "SG-ARITH-002" => "rules/arith_order.html",
+        "SG-UPG-001" => "rules/upgrade.html",
+        "SG-TTL-001" => "rules/ttl.html",
+        "SG-MINT-001" => "rules/mint.html",
+        "SG-AUTH-002" => "rules/auth_prop.html",
+        "SG-DATA-001" => "rules/unbounded_data.html",
+        "SG-EVENT-001" => "rules/events.html",
+        "SG-INIT-001" => "rules/init.html",
+        "SG-PANIC-001" => "rules/panic.html",
+        "SG-TAINT-001" => "rules/taint.html",
+        "SG-TOKEN-001" => "rules/token.html",
+        "SG-RAND-001" => "rules/randomness.html",
+        _ => "",
+    };
+    format!("https://stellar-crucible.github.io/soroban-guard/{page}")
 }
 
 /// Registry storing all active audit rules.
@@ -95,6 +121,8 @@ impl RuleRegistry {
         registry.register(init::ReinitializationRule);
         registry.register(panic::UncheckedPanicRule);
         registry.register(taint::AddressTaintRule);
+        registry.register(token::NegativeAmountGuardRule);
+        registry.register(randomness::PredictableRandomnessRule);
         registry
     }
 }

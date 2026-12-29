@@ -20,10 +20,12 @@ pub struct EffectiveFunctionSummary {
     pub ttl_extensions: Vec<TtlExtension>,
     pub panic_calls: Vec<PanicCall>,
     pub event_emissions: Vec<EventEmission>,
+    pub predictable_randomness_lines: Vec<usize>,
     pub has_auth_propagation: bool,
     pub has_upgrade_call: bool,
     pub has_init_guard: bool,
     pub has_supply_cap_check: bool,
+    pub has_nonnegative_amount_check: bool,
     pub reachable_helpers: Vec<String>,
 }
 
@@ -90,10 +92,14 @@ impl CallGraph {
             summary
                 .event_emissions
                 .extend(current.event_emissions.iter().cloned());
+            summary
+                .predictable_randomness_lines
+                .extend(current.predictable_randomness_lines.iter().copied());
             summary.has_auth_propagation |= current.has_auth_propagation;
             summary.has_upgrade_call |= current.has_upgrade_call;
             summary.has_init_guard |= current.has_init_guard;
             summary.has_supply_cap_check |= current.has_supply_cap_check;
+            summary.has_nonnegative_amount_check |= current.has_nonnegative_amount_check;
 
             for callee_name in self.direct_callees(&current.name) {
                 if visited.insert(callee_name.clone()) {

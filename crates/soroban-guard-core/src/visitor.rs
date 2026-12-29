@@ -35,6 +35,7 @@ pub struct ContractFunction {
     pub writes_in_loop: Vec<StorageAccess>,
     pub panic_calls: Vec<PanicCall>,
     pub event_emissions: Vec<EventEmission>,
+    pub predictable_randomness_lines: Vec<usize>,
     pub called_helpers: Vec<String>,
     pub taint_bindings: Vec<(String, String)>,
     pub compared_idents: Vec<String>,
@@ -42,6 +43,7 @@ pub struct ContractFunction {
     pub has_upgrade_call: bool,
     pub has_init_guard: bool,
     pub has_supply_cap_check: bool,
+    pub has_nonnegative_amount_check: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +115,8 @@ pub struct ContractVisitor {
     pub functions: Vec<ContractFunction>,
     pub contract_structs: Vec<String>,
     pub call_graph: CallGraph,
+    /// Optional sibling-file helper functions merged during multi-file workspace analysis.
+    pub workspace_helpers: Vec<ContractFunction>,
 }
 
 impl ContractVisitor {
@@ -124,9 +128,33 @@ impl ContractVisitor {
         visitor
     }
 
-    /// Resolve the inter-procedural effective summary for a function by name.
+    /// Attach sibling-module helper functions from a multi-file workspace and rebuild
+    /// the unified cross-module [`CallGraph`].
+    pub fn attach_workspace_helpers(&mut self, helpers: Vec<ContractFunction>) {
+        self.workspace_helpers = helpers;
+        let all: Vec<ContractFunction> = self
+            .functions
+            .iter()
+            .chain(self.workspace_helpers.iter())
+            .cloned()
+            .collect();
+        self.call_graph = CallGraph::build(&all);
+    }
+
+    /// Resolve the inter-procedural effective summary for a function across both local
+    /// and cross-module workspace helpers.
     pub fn effective_summary(&self, func: &ContractFunction) -> EffectiveFunctionSummary {
-        self.call_graph.effective_summary(func, &self.functions)
+        if self.workspace_helpers.is_empty() {
+            self.call_graph.effective_summary(func, &self.functions)
+        } else {
+            let all: Vec<ContractFunction> = self
+                .functions
+                .iter()
+                .chain(self.workspace_helpers.iter())
+                .cloned()
+                .collect();
+            self.call_graph.effective_summary(func, &all)
+        }
     }
 }
 
@@ -346,16 +374,19 @@ struct FunctionAnalyzer {
     writes_in_loop: Vec<StorageAccess>,
     panic_calls: Vec<PanicCall>,
     event_emissions: Vec<EventEmission>,
+    predictable_randomness_lines: Vec<usize>,
     called_helpers: Vec<String>,
     taint_bindings: Vec<(String, String)>,
     compared_idents: Vec<String>,
     storage_handle_tiers: HashMap<String, StorageTier>,
     div_result_vars: HashSet<String>,
+    ledger_time_vars: HashSet<String>,
     in_loop_depth: usize,
     has_auth_propagation: bool,
     has_upgrade_call: bool,
     has_init_guard: bool,
     has_supply_cap_check: bool,
+    has_nonnegative_amount_check: bool,
 }
 
 impl FunctionAnalyzer {
@@ -385,16 +416,19 @@ impl FunctionAnalyzer {
             writes_in_loop: Vec::new(),
             panic_calls: Vec::new(),
             event_emissions: Vec::new(),
+            predictable_randomness_lines: Vec::new(),
             called_helpers: Vec::new(),
             taint_bindings: Vec::new(),
             compared_idents: Vec::new(),
             storage_handle_tiers: HashMap::new(),
             div_result_vars: HashSet::new(),
+            ledger_time_vars: HashSet::new(),
             in_loop_depth: 0,
             has_auth_propagation: false,
             has_upgrade_call: false,
             has_init_guard: false,
             has_supply_cap_check: false,
+            has_nonnegative_amount_check: false,
         }
     }
 
@@ -416,6 +450,7 @@ impl FunctionAnalyzer {
             writes_in_loop: self.writes_in_loop,
             panic_calls: self.panic_calls,
             event_emissions: self.event_emissions,
+            predictable_randomness_lines: self.predictable_randomness_lines,
             called_helpers: self.called_helpers,
             taint_bindings: self.taint_bindings,
             compared_idents: self.compared_idents,
@@ -423,6 +458,7 @@ impl FunctionAnalyzer {
             has_upgrade_call: self.has_upgrade_call,
             has_init_guard: self.has_init_guard,
             has_supply_cap_check: self.has_supply_cap_check,
+            has_nonnegative_amount_check: self.has_nonnegative_amount_check,
         }
     }
 
@@ -446,6 +482,35 @@ impl FunctionAnalyzer {
 }
 
 impl<'ast> Visit<'ast> for FunctionAnalyzer {
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        let tokens_lower = node.tokens.to_string().to_lowercase();
+        let compact = tokens_lower.replace(' ', "");
+        if compact.contains("amount<0")
+            || compact.contains("amount<=0")
+            || compact.contains("amount>0")
+            || compact.contains("amount>=0")
+            || compact.contains("0<amount")
+            || compact.contains("0<=amount")
+            || compact.contains("0>amount")
+            || compact.contains("0>=amount")
+        {
+            self.has_nonnegative_amount_check = true;
+        }
+        if (compact.contains("<=")
+            || compact.contains('<')
+            || compact.contains(">=")
+            || compact.contains('>'))
+            && (tokens_lower.contains("cap")
+                || tokens_lower.contains("max_supply")
+                || tokens_lower.contains("supply_limit")
+                || tokens_lower.contains("total_supply")
+                || tokens_lower.contains("max_mint"))
+        {
+            self.has_supply_cap_check = true;
+        }
+        visit::visit_macro(self, node);
+    }
+
     fn visit_local(&mut self, node: &'ast Local) {
         if let Some(init) = &node.init {
             let var_name = match &node.pat {
@@ -474,7 +539,15 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
                 }
 
                 if expr_contains_div(init_expr) && !expr_contains_mul(init_expr) {
-                    self.div_result_vars.insert(var);
+                    self.div_result_vars.insert(var.clone());
+                }
+
+                // Track local variables seeded from ledger timestamp or sequence for SG-RAND-001
+                let compact_init = init_str.replace(' ', "");
+                if compact_init.contains("ledger().timestamp()")
+                    || compact_init.contains("ledger().sequence()")
+                {
+                    self.ledger_time_vars.insert(var);
                 }
             }
         }
@@ -522,20 +595,13 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
                 .iter()
                 .map(|s| s.ident.to_string())
                 .collect();
-            match segs.as_slice() {
-                [single] => {
-                    if single
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_lowercase())
-                    {
-                        self.record_helper_call(single.clone());
-                    }
+            if let Some(last) = segs.last() {
+                if last.contains("nonnegative") || last.contains("non_negative") {
+                    self.has_nonnegative_amount_check = true;
                 }
-                [prefix, method] if prefix == "Self" => {
-                    self.record_helper_call(method.clone());
+                if last.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
+                    self.record_helper_call(last.clone());
                 }
-                _ => {}
             }
         }
         visit::visit_expr_call(self, node);
@@ -637,12 +703,29 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
             let expr_str = quote::quote!(#node).to_string();
             let tier = self.resolve_tier(receiver, &expr_str);
             if tier != StorageTier::Unknown || expr_str.contains("storage") {
+                if method_name == "has" {
+                    self.has_init_guard = true;
+                }
                 self.storage_reads.push(StorageAccess {
                     tier,
                     method: method_name.clone(),
                     line,
                     args_repr: args_repr.clone(),
                 });
+            }
+        }
+
+        // Detect `env.prng().seed(...)` seeded from ledger timestamp/sequence (SG-RAND-001)
+        if method_name == "seed" && receiver_str.replace(' ', "").contains("prng()") {
+            let compact_args = args_repr.replace(' ', "");
+            let uses_ledger_time = compact_args.contains("timestamp()")
+                || compact_args.contains("sequence()")
+                || node
+                    .args
+                    .iter()
+                    .any(|a| self.ledger_time_vars.contains(&extract_root_ident(a)));
+            if uses_ledger_time {
+                self.predictable_randomness_lines.push(line);
             }
         }
 
@@ -656,6 +739,17 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
     fn visit_expr_binary(&mut self, node: &'ast ExprBinary) {
         let line = node.span().start().line;
         match node.op {
+            BinOp::Rem(_) => {
+                let left_node = &node.left;
+                let left_str = quote::quote!(#left_node).to_string().replace(' ', "");
+                let left_var = extract_root_ident(&node.left);
+                if left_str.contains("ledger().timestamp()")
+                    || left_str.contains("ledger().sequence()")
+                    || self.ledger_time_vars.contains(&left_var)
+                {
+                    self.predictable_randomness_lines.push(line);
+                }
+            }
             BinOp::Div(_) => {
                 let is_mul_before_div = expr_contains_mul(&node.left);
                 self.division_calls.push(ArithmeticOp {
@@ -694,6 +788,19 @@ impl<'ast> Visit<'ast> for FunctionAnalyzer {
                     || expr_lower.contains("max_mint")
                 {
                     self.has_supply_cap_check = true;
+                }
+                // Detect non-negative amount guards (`amount < 0`, `amount <= 0`, `amount > 0`, `amount >= 0`)
+                let compact = expr_lower.replace(' ', "");
+                if compact.contains("amount<0")
+                    || compact.contains("amount<=0")
+                    || compact.contains("amount>0")
+                    || compact.contains("amount>=0")
+                    || compact.contains("0<amount")
+                    || compact.contains("0<=amount")
+                    || compact.contains("0>amount")
+                    || compact.contains("0>=amount")
+                {
+                    self.has_nonnegative_amount_check = true;
                 }
             }
             BinOp::Eq(_) | BinOp::Ne(_) => {

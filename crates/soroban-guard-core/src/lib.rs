@@ -24,6 +24,7 @@
 //! let report = auditor.audit_source("vault.rs", source).unwrap();
 //! assert!(report.findings.iter().any(|f| f.rule_id == "SG-AUTH-001"));
 //! assert!(report.findings.iter().any(|f| f.rule_id == "SG-TAINT-001"));
+//! assert!(report.findings.iter().any(|f| f.rule_id == "SG-TOKEN-001"));
 //! ```
 
 pub mod callgraph;
@@ -37,7 +38,7 @@ pub mod visitor;
 pub use callgraph::{CallGraph, EffectiveFunctionSummary};
 pub use config::{ConfigError, ProjectConfig};
 pub use report::{AuditReport, Finding, FindingLevel, Remediation};
-pub use rules::{AuditRule, RuleContext, RuleId, RuleRegistry};
+pub use rules::{rule_help_uri, AuditRule, RuleContext, RuleId, RuleRegistry};
 pub use suppress::{SuppressionScope, SuppressionTable};
 pub use taint::{TaintAnalyzer, TaintFlow, TaintSinkKind};
 pub use visitor::ContractVisitor;
@@ -100,12 +101,12 @@ impl SorobanAuditor {
         }
     }
 
-    /// Audit a single Rust source string representing contract code.
-    pub fn audit_source(&self, filename: &str, content: &str) -> Result<AuditReport, AuditError> {
-        let file = syn::parse_file(content)
-            .map_err(|err| AuditError::Syntax(filename.to_string(), err))?;
-
-        let visitor = ContractVisitor::analyze(&file);
+    fn audit_visitor(
+        &self,
+        filename: &str,
+        content: &str,
+        visitor: &ContractVisitor,
+    ) -> AuditReport {
         let suppressions = SuppressionTable::parse(content);
         let fn_lines: HashMap<&str, usize> = visitor
             .functions
@@ -126,7 +127,7 @@ impl SorobanAuditor {
                 continue;
             }
 
-            let findings = rule.check(&visitor);
+            let findings = rule.check(visitor);
             for mut finding in findings {
                 if finding.file.is_empty() {
                     finding.file = filename.to_string();
@@ -143,7 +144,16 @@ impl SorobanAuditor {
             }
         }
 
-        Ok(report)
+        report
+    }
+
+    /// Audit a single Rust source string representing contract code.
+    pub fn audit_source(&self, filename: &str, content: &str) -> Result<AuditReport, AuditError> {
+        let file = syn::parse_file(content)
+            .map_err(|err| AuditError::Syntax(filename.to_string(), err))?;
+
+        let visitor = ContractVisitor::analyze(&file);
+        Ok(self.audit_visitor(filename, content, &visitor))
     }
 
     fn is_excluded(&self, path: &Path) -> bool {
@@ -160,7 +170,8 @@ impl SorobanAuditor {
         })
     }
 
-    /// Recursively audit all Rust source files in a directory.
+    /// Recursively audit all Rust source files in a directory with cross-module call-graph
+    /// resolution across sibling files.
     pub fn audit_path<P: AsRef<Path>>(&self, path: P) -> Result<Vec<AuditReport>, AuditError> {
         let mut reports = Vec::new();
         let path = path.as_ref();
@@ -172,6 +183,8 @@ impl SorobanAuditor {
             return Ok(reports);
         }
 
+        // Phase 1: Parse all non-excluded `.rs` files in the directory.
+        let mut parsed_files: Vec<(String, String, ContractVisitor)> = Vec::new();
         for entry in walkdir::WalkDir::new(path)
             .into_iter()
             .filter_map(Result::ok)
@@ -182,7 +195,41 @@ impl SorobanAuditor {
             let file_path = entry.path();
             let content = std::fs::read_to_string(file_path)?;
             let filename = file_path.to_string_lossy().to_string();
-            let report = self.audit_source(&filename, &content)?;
+            let syntax = syn::parse_file(&content)
+                .map_err(|err| AuditError::Syntax(filename.clone(), err))?;
+            let visitor = ContractVisitor::analyze(&syntax);
+            parsed_files.push((filename, content, visitor));
+        }
+
+        // Phase 2: Merge cross-module helper functions across sibling files.
+        if parsed_files.len() > 1 {
+            let all_helpers: Vec<Vec<crate::visitor::ContractFunction>> = parsed_files
+                .iter()
+                .map(|(_, _, v)| {
+                    v.functions
+                        .iter()
+                        .filter(|f| !f.has_contractimpl)
+                        .cloned()
+                        .collect()
+                })
+                .collect();
+
+            for (idx, (_, _, visitor)) in parsed_files.iter_mut().enumerate() {
+                let mut sibling_helpers = Vec::new();
+                for (other_idx, helpers) in all_helpers.iter().enumerate() {
+                    if other_idx != idx {
+                        sibling_helpers.extend(helpers.iter().cloned());
+                    }
+                }
+                if !sibling_helpers.is_empty() {
+                    visitor.attach_workspace_helpers(sibling_helpers);
+                }
+            }
+        }
+
+        // Phase 3: Evaluate rules against each file using the resolved cross-module call graph.
+        for (filename, content, visitor) in &parsed_files {
+            let report = self.audit_visitor(filename, content, visitor);
             if !report.is_empty() || report.suppressed_count > 0 {
                 reports.push(report);
             }

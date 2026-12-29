@@ -1,6 +1,6 @@
 # soroban-guard-core
 
-[![Docs](https://docs.rs/soroban-guard-core/badge.svg)](https://docs.rs/soroban-guard-core)
+[![Docs](https://img.shields.io/badge/docs-mdBook-blue.svg)](https://stellar-crucible.github.io/soroban-guard/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](../../LICENSE)
 
 Core static analysis engine, AST visitors, and vulnerability detection rules for [Soroban](https://developers.stellar.org/docs/smart-contracts) smart contracts on the Stellar network.
@@ -28,8 +28,10 @@ Part of the **Stellar Crucible** smart contract engineering triad.
   - `SG-INIT-001`: Re-initializable `init` / `initialize` entrypoints lacking existence guards.
   - `SG-PANIC-001`: Unchecked `.unwrap()` / `.expect()` reachable from `#[contractimpl]` entrypoints.
   - `SG-TAINT-001`: Untrusted `Address` parameter taint flow to sensitive storage/call/upgrade sinks.
-- **Inter-Procedural Analysis & Configuration**:
-  - Intra-file call-graph resolution (`CallGraph`) across private helper methods and free functions.
+  - `SG-TOKEN-001`: Missing non-negative `amount: i128` validation on SEP-41 asset entrypoints.
+  - `SG-RAND-001`: Predictable randomness derived from `env.ledger().timestamp()` or `sequence()`.
+- **Cross-Module Analysis & Configuration**:
+  - Multi-file workspace call-graph resolution (`CallGraph`) across sibling modules, private helpers, and free functions.
   - Inline suppression parser (`// soroban-guard: ignore[RULE-ID]`, `// soroban-guard: ignore-all`).
   - Zero-dependency `soroban-guard.toml` project configuration loader (`ProjectConfig`).
 - **Multi-Format Reporting**:

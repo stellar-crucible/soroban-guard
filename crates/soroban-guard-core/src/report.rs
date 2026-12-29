@@ -299,6 +299,21 @@ impl AuditReport {
             }
         }
 
+        let rule_descriptors: Vec<serde_json::Value> = crate::rules::RuleRegistry::default_rules()
+            .rules()
+            .iter()
+            .map(|r| {
+                let id = r.id().to_string();
+                serde_json::json!({
+                    "id": id,
+                    "name": r.name(),
+                    "shortDescription": { "text": r.name() },
+                    "fullDescription": { "text": r.description() },
+                    "helpUri": crate::rules::rule_help_uri(&id)
+                })
+            })
+            .collect();
+
         let sarif = serde_json::json!({
             "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
             "version": "2.1.0",
@@ -308,7 +323,8 @@ impl AuditReport {
                         "driver": {
                             "name": "soroban-guard",
                             "informationUri": "https://github.com/stellar-crucible/soroban-guard",
-                            "semanticVersion": env!("CARGO_PKG_VERSION")
+                            "semanticVersion": env!("CARGO_PKG_VERSION"),
+                            "rules": rule_descriptors
                         }
                     },
                     "results": results
